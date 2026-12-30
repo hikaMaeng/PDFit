@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { animateNeuron } from '../dist/front/components/book-bot/robo/motion.js';
+import { CarryMotion } from '../dist/front/components/book-bot/robo/carry.js';
 import { RoboCardModel } from '../dist/front/model/roboCard.js';
 import { scheduleVisiblePoll } from '../dist/front/model/visiblePoll.js';
 
@@ -61,6 +62,9 @@ test('hidden pages stop scheduled reads and deliver a single overdue read on ret
   assert.equal(calls, 1);
 });
 
+const joints = ('shadow body tilt head mask gaze eyeL eyeR left right leftFoot rightFoot mouth tongue voice star hearts sleep ' +
+  'edge0 edge1 edge2 stem0 stem1 stem2 ring0 ring1 ring2').split(' ');
+
 for (const reduced of [false, true]) test('neuron follows the pointer through idle, speech and touch, reduced=' + reduced, t => {
   const page = new EventTarget();
   const win = new EventTarget();
@@ -71,11 +75,9 @@ for (const reduced of [false, true]) test('neuron follows the pointer through id
     requestAnimationFrame(cb) { draw = cb; return 1; },
     cancelAnimationFrame() { draw = undefined; },
   });
-  const names = 'shadow body tilt head mask gaze eyeL eyeR left right leftFoot rightFoot mouth tongue voice star hearts sleep ' +
-    'edge0 edge1 edge2 stem0 stem1 stem2 ring0 ring1 ring2';
   const robot = animateNeuron({
     dataset: {},
-    querySelectorAll: () => names.split(' ').map(joint => ({
+    querySelectorAll: () => joints.map(joint => ({
       dataset: { joint },
       setAttribute(_, value) {
         if (joint === 'gaze') gaze = value.slice(10, -1).split(' ').map(Number);
@@ -155,6 +157,79 @@ for (const reduced of [false, true]) test('neuron follows the pointer through id
   assert.ok(gaze[0] < -2);
   robot.dispose();
   assert.equal(draw, undefined);
+});
+
+test('carrying trails the pointer, lands once and allows another pickup during landing', () => {
+  const carry = new CarryMotion();
+  carry.drop();
+  assert.equal(carry.advance(.04, false), undefined);
+  carry.move(120);
+  const right = carry.advance(.14, false);
+  assert.ok(right.pose.lean > 0 && right.pose.nod < 0 && right.pose.lift > 14);
+  assert.ok(right.pose.left > 20 && right.pose.right > 20);
+  carry.move(-80);
+  const left = carry.advance(.04, false);
+  assert.ok(left.pose.lean < 0);
+  const reduced = carry.advance(0, true);
+  assert.ok(Math.abs(reduced.pose.lean) < Math.abs(left.pose.lean));
+  assert.ok(reduced.pose.lift < left.pose.lift);
+  carry.drop();
+  assert.ok(carry.advance(.08, false).pose.lift > 0);
+  carry.drop();
+  const impact = carry.advance(.11, false);
+  assert.equal(impact.pose.lift, 0);
+  assert.ok(impact.squash > .1 && impact.pose.eyeL < .1);
+  assert.ok(carry.advance(.11, false).pose.lift > 0);
+  carry.move(5);
+  assert.equal(carry.advance(.18, false).action, 'carry');
+  carry.drop();
+  carry.advance(.43, false);
+  assert.equal(carry.advance(.04, false), undefined);
+  carry.move(6);
+  carry.drop();
+  assert.ok(carry.advance(.07, false).pose.lift > 0);
+});
+
+test('neuron pauses its gesture through a long drag and resumes it or newly arrived speech', t => {
+  let draw, now = 0;
+  install(t, {
+    document: new EventTarget(), window: new EventTarget(), matchMedia: () => ({ matches: false }),
+    requestAnimationFrame(cb) { draw = cb; return 1; }, cancelAnimationFrame() {},
+  });
+  const dataset = {};
+  const attrs = {};
+  const carry = new CarryMotion();
+  const robot = animateNeuron({ dataset, querySelectorAll: () => joints.map(joint => ({
+    dataset: { joint }, setAttribute(key, value) { attrs[joint + key] = value; },
+  })) }, carry);
+  const frame = (ms = 50) => draw(now += ms);
+  robot.play();
+  frame();
+  frame(500);
+  const original = dataset.action;
+  const before = attrs.bodytransform;
+  carry.move(50);
+  for (let i = 0; i < 30; i++) frame(500);
+  assert.equal(dataset.action, 'carry');
+  assert.ok(+attrs.shadowopacity < .4);
+  carry.drop();
+  frame(190);
+  assert.equal(dataset.action, 'land');
+  assert.equal(+attrs.shadowopacity, 1);
+  frame(240);
+  assert.equal(attrs.bodytransform, before);
+  frame();
+  assert.equal(dataset.action, original);
+  carry.move(-30);
+  robot.speak();
+  frame(200);
+  assert.equal(dataset.action, 'carry');
+  assert.equal(+attrs.voiceopacity, 0);
+  carry.drop();
+  frame(450);
+  frame();
+  assert.equal(dataset.action, 'talk');
+  robot.dispose();
 });
 
 test('neuron only pauses when hidden and keeps a single loop across motion changes', t => {

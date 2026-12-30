@@ -1,7 +1,8 @@
 import { pose, tricks, type Action } from './pose.js';
 import { Antennae } from './antennae.js';
+import type { CarryMotion } from './carry.js';
 
-export function animateNeuron(svg: SVGSVGElement) {
+export function animateNeuron(svg: SVGSVGElement, carry?: CarryMotion) {
   const joints = new Map<string, SVGElement>();
   svg.querySelectorAll<SVGElement>('[data-joint]').forEach(el => joints.set(el.dataset.joint!, el));
   const set = (name: string, transform: string) => joints.get(name)!.setAttribute('transform', transform);
@@ -69,8 +70,11 @@ export function animateNeuron(svg: SVGSVGElement) {
       aimY = dy / distance;
       pending = undefined;
     }
-    time += dt;
-    elapsed += dt;
+    const gesture = carry?.advance(dt, reduced.matches);
+    if (!gesture) {
+      time += dt;
+      elapsed += dt;
+    }
     if (elapsed >= duration) {
       elapsed = 0;
       if (action === 'idle') play();
@@ -79,17 +83,28 @@ export function animateNeuron(svg: SVGSVGElement) {
         action = 'idle';
       }
     }
-    svg.dataset.action = action;
+    svg.dataset.action = gesture?.action ?? action;
     const fraction = elapsed / duration;
     const p = pose(time, action, fraction, reduced.matches);
+    if (gesture) {
+      for (const key of Object.keys(p) as (keyof typeof p)[]) {
+        p[key] += (gesture.pose[key] - p[key]) * gesture.weight;
+      }
+    }
+    const weight = gesture?.weight ?? 0;
+    const air = (gesture?.air ?? 0) * weight;
+    const squash = gesture?.squash ?? 0;
     const tracking = 1 - Math.exp(-dt * 10);
     x += (aimX - x) * tracking;
     y += (aimY - y) * tracking;
     set('shadow', `translate(65 151) scale(${1 - p.lift / 60} 1) translate(-65 -151)`);
-    set('body', `translate(0 ${-p.lift}) rotate(${p.lean} 65 135)`);
+    alpha('shadow', 1 - .7 * air);
+    // Hang from the neck, then compress against the soles without moving the contact point.
+    set('body', `translate(65 ${151 - p.lift}) scale(${1 + squash * .6} ${1 - squash}) translate(-65 -151) rotate(${p.lean} 65 ${135 - 50 * air})`);
     set('tilt', `rotate(${p.tilt} 65 101)`);
-    set('head', `translate(${x * 5} ${p.nod + y * 3}) rotate(${x * 10} 65 78)`);
-    antennae.advance(dt, action, p.lean + p.tilt + x * 10, reduced.matches).forEach((tip, i) => {
+    const turn = x * (1 - .8 * air);
+    set('head', `translate(${turn * 5} ${p.nod + y * 3 * (1 - air)}) rotate(${turn * 10} 65 78)`);
+    antennae.advance(dt, gesture ? 'idle' : action, p.lean + p.tilt + turn * 10, reduced.matches).forEach((tip, i) => {
       joints.get('edge' + i)!.setAttribute('d', tip.path);
       joints.get('stem' + i)!.setAttribute('d', tip.path);
       set('ring' + i, `translate(${tip.x} ${tip.y})`);
@@ -107,7 +122,7 @@ export function animateNeuron(svg: SVGSVGElement) {
     const bottom = 75 + p.smile * 5 + p.open * 13;
     joints.get('mouth')!.setAttribute('d', `M55 74 Q65 ${top} 75 74 Q65 ${bottom} 55 74Z`);
     alpha('tongue', p.open > .7 ? p.open : 0);
-    alpha('voice', action === 'talk' ? p.open : 0);
+    alpha('voice', action === 'talk' ? p.open * (1 - weight) : 0);
     alpha('star', p.star);
     set('star', action === 'wink'
       ? `translate(7 38) rotate(${fraction * 220}) scale(${p.star})`

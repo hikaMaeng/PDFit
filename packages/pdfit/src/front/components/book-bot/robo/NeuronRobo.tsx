@@ -18,6 +18,7 @@ import { usePdfitI18n } from '../../../i18n/usePdfitI18n.js';
 import type { CommentBook } from '../../../../common/protocol/book-comments/index.js';
 import type { RoboModel } from './model.js';
 import { Neuron } from './Neuron.js';
+import { CarryMotion } from './carry.js';
 import { RoboFeedbackPanel } from './RoboFeedbackPanel.js';
 import { RoboCardPopup } from './RoboCardPopup.js';
 import { ROBO } from './resource.js';
@@ -40,12 +41,18 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
   const cardButtonId = useId();
   const small = model.minimized;
   const [trick, play] = useState(0);
+  const [carry] = useState(() => new CarryMotion());
   const root = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const position = useRef<Point>();
-  const grip = useRef<Point>();
+  const grip = useRef<Point & { id: number }>();
   const start = useRef<Point>();
   const dragged = useRef(false);
+  function release(e: { pointerId: number }) {
+    if (grip.current?.id !== e.pointerId) return;
+    grip.current = undefined;
+    carry.drop();
+  }
   useLayoutEffect(() => { model.follow(page, language); }, [model, page, language]);
   useEffect(() => {
     const sync = () => model.setVisible(!document.hidden);
@@ -118,17 +125,19 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
         const rect = e.currentTarget.getBoundingClientRect();
         start.current = { x: e.clientX, y: e.clientY };
         dragged.current = false;
-        grip.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        grip.current = { id: e.pointerId, x: e.clientX - rect.left, y: e.clientY - rect.top };
         e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={e => {
-        if (!grip.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-        if (!dragged.current && start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) < 5) return;
+        if (grip.current?.id !== e.pointerId || !start.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        const dx = e.clientX - start.current.x;
+        if (!dragged.current && Math.hypot(dx, e.clientY - start.current.y) < 5) return;
         dragged.current = true;
+        carry.move(dx);
         position.current = { x: e.clientX - grip.current.x, y: e.clientY - grip.current.y };
         place(position.current);
       }}
-      onLostPointerCapture={() => { grip.current = undefined; }}
+      onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}
       onClick={e => { if (!dragged.current || !e.detail) play(value => value + 1); }}
       onKeyDown={e => {
         const delta: Record<string, number[]> = { ArrowRight: [16,0], ArrowLeft: [-16,0], ArrowDown: [0,16], ArrowUp: [0,-16] };
@@ -139,7 +148,7 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
         position.current = { x: rect.x + delta[e.key][0], y: rect.y + delta[e.key][1] };
         place(position.current);
       }}>
-      <Neuron speaking={selected === undefined ? message?.id : message?.id + '-answer'} trick={trick} />
+      <Neuron carry={carry} speaking={selected === undefined ? message?.id : message?.id + '-answer'} trick={trick} />
     </Box>
     <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => { play(0); model.setMinimized(true); }}
       sx={{ ...tool, position: 'absolute', top: 0, right: -hideOffset, bgcolor: 'background.paper', color: 'text.secondary',
