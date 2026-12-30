@@ -1,5 +1,6 @@
 export const RSC = {
   all: 'viewer.sticker.all.button',
+  recent: 'viewer.sticker.recent.label',
   add: 'viewer.sticker.add.button',
   paste: 'viewer.sticker.paste.button',
   clipboard: 'viewer.sticker.clipboard.alert',

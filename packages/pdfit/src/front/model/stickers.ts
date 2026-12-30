@@ -1,4 +1,4 @@
-import { parseTags, maxPngBytes, type Sticker, type StickerPages } from '../../common/protocol/stickers/index.js';
+import { isStickerId, parseTags, maxPngBytes, type Sticker, type StickerPages } from '../../common/protocol/stickers/index.js';
 import { stickersApi } from '../api/stickers.js';
 import { subscribeWindowSyncMessage } from './windowSync.js';
 import { accountScopedName } from './browserAccount.js';
@@ -30,8 +30,22 @@ export function stickerTags(items: Sticker[], language: string) {
     .sort(new Intl.Collator(language, { numeric: true, sensitivity: 'base' }).compare);
 }
 
+const recentKey = () => accountScopedName('pdfit.recentStickers');
+const recentLimit = 3;
+
+function readRecent(fallback: string[] = []): string[] {
+  try {
+    const raw = window.localStorage.getItem(recentKey());
+    if (!raw) return fallback;
+    const ids: unknown = JSON.parse(raw);
+    if (Array.isArray(ids)) return [...new Set(ids.filter(isStickerId))].slice(0, recentLimit);
+  } catch { /* Storage may be disabled. */ }
+  return fallback;
+}
+
 export class StickerPickerModel extends Observable {
   items: Sticker[] = [];
+  private recentIds = readRecent();
   filter: string | null = null;
   editor: StickerEditor | null = null;
   busy = false;
@@ -47,11 +61,20 @@ export class StickerPickerModel extends Observable {
     this.changed();
   }
 
-  picked(bounds: AnnotationRect | null, popup?: AnnotationRect) {
+  recent() {
+    return this.recentIds.flatMap(id => this.items.find(item => item.id === id) ?? []);
+  }
+
+  picked(id: string, bounds: AnnotationRect | null, popup?: AnnotationRect) {
     // Include the rotation grip above the image and the delete toolbar below it.
     const covered = bounds && popup && bounds.x - 6 < popup.x + popup.width && bounds.x + bounds.width + 6 > popup.x
       && bounds.y - 34 < popup.y + popup.height && bounds.y + bounds.height + 44 > popup.y;
-    if (this.failed === !bounds && !covered) return;
+    if (bounds) {
+      const previous = readRecent(this.recentIds);
+      this.recentIds = [id, ...previous.filter(other => other !== id)].slice(0, recentLimit);
+      try { window.localStorage.setItem(recentKey(), JSON.stringify(this.recentIds)); }
+      catch { /* Keep the in-memory list usable. */ }
+    }
     this.failed = !bounds;
     if (covered) this.collapsed = true;
     this.changed();
