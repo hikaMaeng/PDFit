@@ -2,6 +2,7 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } f
 import { submittedPage, submittedZoom } from '../ViewerToolbar/numberInput.js';
 import type { ViewerPanel } from '../../model/viewerPanel.js';
 import type { PdfGpuColorAdjustments, PdfGpuColorAdjustmentState, PdfGpuViewerController, PdfGpuViewerState } from '@pdfgpu/core';
+import type { PageIndicators } from '../ViewerToolbar/pageIndicators.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { lastSpreadLead, type SpreadCover } from '../../viewer/spreadPairing.js';
 import { ViewerToolbar, type RenderViewerDocumentActions } from '../ViewerToolbar/index.js';
@@ -27,6 +28,7 @@ type Props = {
   gestureControl?: ReactNode;
   pageOcrAction?: RenderViewerDocumentActions;
   scanBook?: OcrScanBook;
+  indicators: PageIndicators;
   goToPage: (page: number) => void;
   setZoom: (zoom: number) => void;
   stepZoom: (direction: -1 | 1) => void;
@@ -38,7 +40,7 @@ type Props = {
 };
 
 export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
-  onColorAdjustmentsChange, outlinePanel, outlineId, onOpenOutline, documentActions, onDownload, gestureControl, pageOcrAction, scanBook, goToPage, setZoom, stepZoom, fit,
+  onColorAdjustmentsChange, outlinePanel, outlineId, onOpenOutline, documentActions, onDownload, gestureControl, pageOcrAction, scanBook, indicators, goToPage, setZoom, stepZoom, fit,
   changePageLayout, selectSpreadCover, toggleContinuousScroll, registerAssistantPanel }: Props) {
   const zoomValue = String(Math.round(zoom * 100));
   const isSpread = viewMode === 'spread';
@@ -79,7 +81,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, 
     documentActions={documentActions?.(page, pageCount)}
     gestureControl={gestureControl}
     pageOcrAction={pageOcrAction?.(page, pageCount)}
-    scanBook={scanBook}
+    scanBook={scanBook} indicators={indicators}
     outlinePanel={outlinePanel}
     outlineDisabled={!pageCount}
     outlineId={outlineId}

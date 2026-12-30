@@ -1,6 +1,7 @@
 import { currentDraft, type NumberDraft } from './numberInput.js';
 import { FavoriteStep, useFavoritePages } from '../page-favorites/index.js';
 import { favoriteStops } from './pageSliderScale.js';
+import type { PageIndicators } from './pageIndicators.js';
 import { PageSlider } from './PageSlider.js';
 import type { ViewerPanel } from '../../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
@@ -62,6 +63,7 @@ type Props = {
   gestureControl?: ReactNode;
   pageOcrAction?: ReactNode;
   scanBook?: OcrScanBook;
+  indicators: PageIndicators;
   registerAssistantPanel?: AssistantPanelRegistrar;
   outlineOpen?: boolean;
   outlinePanel?: ViewerPanel;
@@ -384,12 +386,12 @@ const PageStepButton = memo(function PageStepButton({ direction, disabled, onCli
 });
 
 const PageNavigation = memo(function PageNavigation(props: Pick<Props,
-  'onPrevious' | 'previousDisabled' | 'pageInput' | 'pageInputDisabled' | 'onSubmitPage' |
+  'indicators' | 'onPrevious' | 'previousDisabled' | 'pageInput' | 'pageInputDisabled' | 'onSubmitPage' |
   'currentPage' | 'coverAloneSelected' | 'onNavigateToPage' | 'pageCount' | 'onNext' | 'nextDisabled'>) {
   const favorites = useFavoritePages();
   const { previous, next, marks } = favoriteStops(favorites?.pages ?? [], props.currentPage, props.pageCount, props.coverAloneSelected, favorites?.colors);
   return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, gap: 0, flexBasis: '100%', minWidth: 0, height: 24 }}>
-    <PageSlider marks={marks} currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
+    <PageSlider indicators={props.indicators} marks={marks} currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
       disabled={props.pageInputDisabled} navigate={props.onNavigateToPage} />
     {favorites && <FavoriteStep back target={previous} navigate={props.onNavigateToPage} />}
     <PageStepButton direction="previous" onClick={props.onPrevious} disabled={!props.pageCount || props.previousDisabled} />
@@ -431,7 +433,7 @@ export function ViewerToolbar(props: Props) {
       {props.onDownload && <ViewerDownloadButton onDownload={props.onDownload} />}
       {props.gestureControl}
     </Box>
-    <PageNavigation onPrevious={props.onPrevious} previousDisabled={props.previousDisabled} pageInput={props.pageInput}
+    <PageNavigation indicators={props.indicators} onPrevious={props.onPrevious} previousDisabled={props.previousDisabled} pageInput={props.pageInput}
       currentPage={props.currentPage} coverAloneSelected={props.coverAloneSelected} onNavigateToPage={props.onNavigateToPage}
       pageInputDisabled={props.pageInputDisabled}
       onSubmitPage={props.onSubmitPage} pageCount={props.pageCount} onNext={props.onNext}

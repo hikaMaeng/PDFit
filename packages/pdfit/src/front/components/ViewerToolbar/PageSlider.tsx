@@ -1,4 +1,7 @@
 import { memo, useState, type CSSProperties } from 'react';
+import { favoriteStarPath } from '../page-favorites/index.js';
+import type { PageIndicators } from './pageIndicators.js';
+import { SliderIndicators } from './SliderIndicators.js';
 import Slider from '@mui/material/Slider';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { pageSliderScale, type FavoriteMark } from './pageSliderScale.js';
@@ -7,14 +10,17 @@ function ColorMark({ ownerState, style, className, 'data-index': index }: {
   ownerState: { marks: FavoriteMark[] }; style: CSSProperties; className: string; 'data-index': number;
 }) {
   const { color, secondColor } = ownerState.marks[index];
-  return <span aria-hidden="true" className={className} data-index={index} style={{
+  return <svg aria-hidden="true" className={className} data-index={index} viewBox="0 0 24 23" style={{
     ...style, position: 'absolute', top: '50%', transform: 'translate(-50%, -50%)',
-    width: secondColor ? 4 : 2, height: 20, pointerEvents: 'none',
-    background: secondColor ? `linear-gradient(to right, ${color} 50%, ${secondColor} 50%)` : color,
-  }} />;
+    width: 10, height: 10, pointerEvents: 'none', zIndex: 3, overflow: 'visible',
+  }}>
+    <path d={favoriteStarPath} fill={color} stroke="rgba(0,0,0,0.65)" strokeWidth="3" paintOrder="stroke" />
+    {secondColor && <path d={favoriteStarPath} fill={secondColor} style={{ clipPath: 'inset(0 0 0 50%)' }} />}
+  </svg>;
 }
 
-export const PageSlider = memo(function PageSlider({ currentPage, pageCount, coverAlone, disabled, navigate, marks }: {
+export const PageSlider = memo(function PageSlider({ currentPage, pageCount, coverAlone, disabled, navigate, marks, indicators }: {
+  indicators: PageIndicators;
   marks?: FavoriteMark[];
   currentPage: number;
   pageCount: number;
@@ -27,6 +33,8 @@ export const PageSlider = memo(function PageSlider({ currentPage, pageCount, cov
   const scale = pageSliderScale(coverAlone);
   const last = scale.position(pageCount);
   return <Slider data-testid="viewer-page-slider" aria-label={t('pageNumber')}
+    slotProps={{ rail: { children: pageCount > 0 && <SliderIndicators indicators={indicators}
+      pageCount={pageCount} coverAlone={coverAlone} /> } }}
     slots={{ mark: ColorMark }} marks={marks} min={1} max={Math.max(2, last)} disabled={disabled || last < 2}
     value={last < 2 ? 1 : preview ?? scale.position(currentPage)}
     scale={last < 2 ? () => 1 : scale.page} valueLabelDisplay="auto"
@@ -39,8 +47,10 @@ export const PageSlider = memo(function PageSlider({ currentPage, pageCount, cov
     sx={{
       flex: 1, minWidth: 0, mx: 1, height: 3, py: '10.5px',
       '@media (pointer: coarse)': { py: '10.5px' },
+      '& .MuiSlider-rail': { opacity: 1, bgcolor: 'transparent', zIndex: 1, pointerEvents: 'none',
+        '&::before': { content: '""', position: 'absolute', inset: 0, bgcolor: 'currentColor', opacity: 0.38, borderRadius: 'inherit' } },
       '& .MuiSlider-track': { border: 0 },
-      '& .MuiSlider-thumb': { width: 16, height: 16, '&::after': { height: 24, width: 24 } },
+      '& .MuiSlider-thumb': { zIndex: 2, width: 16, height: 16, '&::after': { height: 24, width: 24 } },
     }}
   />;
 });

@@ -98,6 +98,8 @@ export function FavoriteToggle({ page, disabled, size }: { page: number; disable
   </Box>;
 }
 
+export const favoriteStarPath = 'M12 0 15.6 7.5 24 8.8 18 14.8 19.4 23 12 19.1 4.6 23 6 14.8 0 8.8 8.4 7.5Z';
+
 export function FavoriteStep({ back, target, navigate }: {
   back?: boolean; target?: number; navigate: (page: number) => void;
 }) {
@@ -112,8 +114,7 @@ export function FavoriteStep({ back, target, navigate }: {
             insetInlineStart: back ? -5 : 0, insetInlineEnd: back ? 0 : -5 } }}>
         <svg aria-hidden="true" width="13" height="15" viewBox="0 0 24 24" fill="currentColor">
           <path fillRule="evenodd" transform={back ? 'translate(24 0) scale(-1 1)' : undefined}
-            d="M12 0 15.6 7.5 24 8.8 18 14.8 19.4 23 12 19.1 4.6 23 6 14.8 0 8.8 8.4 7.5Z
-               M9 8.5 11.1 6.4 16.7 12 11.1 17.6 9 15.5 12.5 12Z" />
+            d={favoriteStarPath + ' M9 8.5 11.1 6.4 16.7 12 11.1 17.6 9 15.5 12.5 12Z'} />
         </svg>
       </IconButton>
     </span>

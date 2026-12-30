@@ -29,6 +29,7 @@ import {
   type SpreadToggleMemory,
 } from '../../viewer/spreadPairing.js';
 import type { PdfGpuCaptureResult } from '@pdfgpu/core';
+import { usePageIndicators } from '../ViewerToolbar/pageIndicators.js';
 import type { BookmarkRecord, UpdateBookmarkRequest } from '../../../common/protocol/bookmarks/index.js';
 import { AnnotationControls } from '../PdfGpuViewer/AnnotationControls.js';
 import { ClipCommentLayer } from '../PdfGpuViewer/ClipCommentLayer.js';
@@ -203,6 +204,7 @@ export default function PdfViewer({
   const initialPageAppliedRef = useRef(false);
   const initialPageRef = useRef(initialPage);
   const annotation = usePdfAnnotations(url);
+  const indicators = usePageIndicators(bookmarks, annotation.annotations, totalPages && !uiHidden ? scanBook : undefined);
   const clipArmed = annotation.tool === 'bookmark';
   useEffect(() => {
     if (uiHidden) annotation.selectTool('select');
@@ -901,7 +903,7 @@ export default function PdfViewer({
           colorAdjustments={colorAdjustments}
           documentActions={documentActions?.(currentPage, totalPages)}
           pageOcrAction={pageOcrAction?.(currentPage, totalPages)}
-          scanBook={scanBook}
+          scanBook={scanBook} indicators={indicators}
           outlineOpen={outlineOpen}
           outlineDisabled={!docReady}
           outlineId={outlineId}

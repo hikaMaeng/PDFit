@@ -78,6 +78,7 @@ import { activePdfTextSelection, lineRects, selectedPdfText, selectPdfPhrase } f
 import { createCtrlWheelZoom, forwardPageModeWheel } from '../viewerWheel.js';
 import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
 import { DEFAULT_VIEWER_ZOOM } from '../PdfViewer/pdfDisplayScale.js';
+import { usePageIndicators } from '../ViewerToolbar/pageIndicators.js';
 import { usePageSwipe } from '../usePageSwipe.js';
 import { PageEditLayer } from '../page-edit/PageEditLayer.js';
 import type { OnPageEditSaved, PageEditModel } from '../page-edit/model.js';
@@ -314,6 +315,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   useLayoutEffect(() => { if (viewportRef.current) viewportRef.current.inert = openingLocked; }, [openingLocked]);
   const openingPage = opening.page;
   const pageCount = openingLocked ? 0 : state.pageCount;
+  const indicators = usePageIndicators(bookmarks, annotation.annotations, pageCount ? scanBook : undefined,
+    commentBook, pageRevisionFromUrl(url));
   const withDisplayController = useCallback((apply: (live: PdfGpuViewerController) => void) => {
     if (controller) apply(controller);
   }, [controller]);
@@ -1009,7 +1012,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           <ClipButton toolModel={annotation.toolModel} panelId={clipPanelId} armed={clipArmed}
             disabled={!pageCount || openingLocked} selectTool={annotation.selectTool} />
         </> : documentActions} gestureControl={pageCount ? gestureControl : undefined} pageOcrAction={pageOcrAction}
-        scanBook={scanBook}
+        scanBook={scanBook} indicators={indicators}
         goToPage={goToPage} setZoom={setDisplayZoom} stepZoom={stepDisplayZoom} fit={fitDisplay}
         changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll}
         registerAssistantPanel={assistantViewer ? registerAssistantPanel : undefined} />}
@@ -1043,8 +1046,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
             {!uiHidden && canvasMove.enabled && <CanvasMoveSurface />}
             {!openingLocked && controller && pageCount > 0 && <PageScrollbar viewportId={viewportId}
               currentPage={currentPage} pageCount={pageCount} pageStep={state.scrollMode === 'page' && state.viewMode === 'spread' ? 2 : 1}
-              onPage={goToPage} bookmarks={bookmarks} annotations={annotation.annotations} commentBook={commentBook}
-              revision={pageRevisionFromUrl(url)} scanBook={scanBook} />}
+              onPage={goToPage} indicators={indicators} />}
           </Box>
         </ViewerBackground>
         {!uiHidden && !readOnly && <AnnotationControls tool={annotation.tool} toolModel={annotation.toolModel} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry}
