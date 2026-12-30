@@ -108,15 +108,15 @@ export function ViewerToolbarFrame({ children, navigation }: { children: ReactNo
   const controls = <>
     <Box sx={{
       display: 'flex', alignItems: 'center', minWidth: 0, gap: 0.25,
-      '& .MuiIconButton-root': { flexShrink: 0, minWidth: 0, minHeight: 0, height: phone ? 40 : 24, py: 0, px: phone ? 1 : { xs: '3px', md: 0.75 } },
+      '& .MuiIconButton-root': { flexShrink: phone ? 0 : 1, minWidth: 0, minHeight: 0, height: phone ? 40 : 24, py: 0, px: phone ? 1 : { xs: '3px', md: 0.75 } },
       '& .MuiIconButton-root > svg': { fontSize: '0.625rem' },
       '& .MuiIconButton-root img': { width: '0.625rem', height: '0.625rem' },
       '& .MuiButton-root': { minHeight: 0, py: 0, fontSize: '0.625rem' },
       '& .MuiButtonBase-root:not(.MuiIconButton-root)': { minHeight: 0, height: 20 },
-      '& > span': { display: 'flex' },
+      '& > span': { display: 'flex', minWidth: 0 },
       '& > div:empty': { display: 'none' },
       ...(phone ? { flexWrap: 'wrap', justifyContent: 'flex-end' } : {
-        height: 24, overflowX: 'auto', scrollbarWidth: 'none', justifyContent: 'safe flex-end',
+        height: 24, justifyContent: 'flex-end',
       }),
     }}>{children}</Box>
     {!phone && navigation}

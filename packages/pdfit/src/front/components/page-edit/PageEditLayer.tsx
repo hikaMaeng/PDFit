@@ -9,6 +9,7 @@ import type { PdfGpuViewerController, PdfGpuViewerState } from '@pdfgpu/core';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { useViewerSnapshot } from '../PdfGpuViewer/viewportUpdates.js';
 import type { OnPageEditSaved, PageEditModel } from './model.js';
+import { usePhoneViewer } from '../ViewerToolbar/ViewerDocumentHeader.js';
 import { FavoriteToggle } from '../page-favorites/index.js';
 import { RSC } from './resource.js';
 
@@ -34,6 +35,7 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
   painted: readonly number[];
 }) {
   const { t } = usePdfitI18n();
+  const phone = usePhoneViewer();
   const saving = useSyncExternalStore(model.subscribe, model.getSaving, model.getSaving);
   const { visiblePages: visible, pageCount, ready } = useViewerSnapshot(controller, EMPTY_PAGES, selectPages);
   const visiblePages = useMemo(() => visible.filter(index => painted.includes(index)), [painted, visible]);
@@ -49,7 +51,8 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
         const group = groups.current.get(pageIndex);
         if (!group) continue;
         const page = pages[i];
-        const top = Math.max(view.top, page?.top ?? 0);
+        // Leave the fixed phone menu clear of the page star and edit buttons.
+        const top = Math.max(view.top, page?.top ?? 0, phone ? 56 : 0);
         const bottom = Math.min(page?.bottom ?? 0, view.top + viewport.clientHeight);
         if (!page || page.right <= view.left || page.left >= view.right ||
           bottom - top < BUTTON_SIZE) {
@@ -73,7 +76,7 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
     };
     project();
     return controller.subscribeViewport(project);
-  }, [controller, ready, viewport, visiblePages]);
+  }, [controller, ready, viewport, visiblePages, phone]);
 
   if (!ready) return null;
   return <Box sx={{ position: 'absolute', inset: 0, zIndex: 4, pointerEvents: 'none', overflow: 'hidden' }}>

@@ -101,7 +101,7 @@ function matcher(rows: OutlineTextRow[]) {
     const bare = compact(row.title.replace(heading, ''));
     if (bare !== titles[i] && bare.length >= 2) register(exact, bare, i);
     if (titles[i].length >= 7) {
-      register(fragments, titles[i].slice(0, 3), i);
+      register(fragments, titles[i].slice(0, 2), i);
       register(fragments, titles[i].slice(-3), i);
     }
     register(sections, row.index, i);
@@ -116,7 +116,11 @@ function matcher(rows: OutlineTextRow[]) {
       if (line.length > 200) return;
       const candidates = [line];
       if (lines[at + 1]) candidates.push(line + lines[at + 1]);
-      if (/^(?:chapter|part|appendix|제)$/i.test(line) && lines[at + 2]) candidates.push(line + lines[at + 1] + lines[at + 2]);
+      if (/^(?:chapter|part|appendix|제)$/i.test(line) && lines[at + 2]) {
+        const heading = line + lines[at + 1] + lines[at + 2];
+        candidates.push(heading);
+        if (lines[at + 3]) candidates.push(heading + lines[at + 3]);
+      }
       for (const text of candidates) {
         const key = compact(text);
         const matches = exact.get(key);
@@ -125,7 +129,7 @@ function matcher(rows: OutlineTextRow[]) {
         }
         // Allow minor OCR differences on heading lines, without matching a phrase inside a paragraph.
         if (!matches && key.length >= 6 && !folio.test(text)) {
-          for (const part of [key.slice(0, 3), key.slice(-3)]) {
+          for (const part of [key.slice(0, 2), key.slice(-3)]) {
             for (const i of fragments.get(part) ?? []) {
               if (rows[i].index) continue;
               const difference = Math.abs(key.length - titles[i].length);

@@ -435,7 +435,7 @@ export function Bot2Assistant({ Markdown, host, surface, launcher, Frame }: { ho
   const launcherButton = <Tooltip title={t.name}><IconButton ref={launcherRef} data-testid={surface === 'viewer' ? 'viewer-bot-toggle' : 'library-bot-toggle'} aria-haspopup="dialog" aria-label={t.name}
       aria-controls={open ? panelId : undefined} aria-expanded={open} color={open ? 'primary' : 'default'} onClick={toggle}
       sx={toolbar ? { borderRadius: 1, gap: '3px', px: 0.75, py: 0, height: 24, '& .MuiSvgIcon-root': { fontSize: '0.625rem' } } : { position: 'fixed', right: 18, bottom: 78, zIndex: 30, width: 46, height: 46, color: 'primary.main', bgcolor: 'background.paper', border: '1px solid', borderColor: 'primary.main', boxShadow: 3 }}>
-      <SmartToyOutlinedIcon fontSize={surface === 'viewer' ? 'small' : 'medium'} />{surface === 'viewer' && <Typography fontSize="0.625rem" lineHeight={1}>{t.name}</Typography>}
+      <SmartToyOutlinedIcon fontSize={surface === 'viewer' ? 'small' : 'medium'} />{surface === 'viewer' && <Typography noWrap fontSize="0.625rem" lineHeight={1}>{t.name}</Typography>}
     </IconButton></Tooltip>;
   return <>
     {launcher ? <Portal container={launcher}>{launcherButton}</Portal> : launcherButton}

@@ -113,6 +113,16 @@ test('missing text, read failure and cancellation leave a deleted outline intact
   assert.equal(broken.result.status, 'deleted');
 });
 
+test('matches a four-line chapter title and repeated spelling differences near a verified heading', async () => {
+  const pages = {
+    1: '목차\nChapter 5 새로운 기술의 미래와 전망 21\n간단한 예시 21\n플로우 모형과 플로우 표현을 연결하는 새로운 플로우 23',
+    4: 'CHAPTER\n5\n새로운 기술의\n미래와 전망\n간단한 예시',
+    6: '플로 모형과 플로 표현을 연결하는 새로운 플로',
+  };
+  const result = await reader(pages)(undefined, undefined, { extracted() {} });
+  assert.deepEqual(result.entries.map(e => e.page), [4, 4, 6]);
+});
+
 test('reviewed pages save once against a missing outline and reload in the same order', async () => {
   let stored = null, writes = 0;
   const model = new OutlineModel(reader(book), {

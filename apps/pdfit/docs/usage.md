@@ -210,7 +210,7 @@ The dialog searches YES24 and Open Library for the filename without `.pdf`. The 
 
 ## Viewer toolbar
 
-On desktops and iPads, the title bar shows the folder, filename and tags on the left and the tools on the right. Each small icon precedes its caption. If the tools do not fit, scroll sideways along the row. A progress bar appears while the book loads.
+On desktops and iPads, the title bar shows the folder, filename and tags on the left and the tools on the right. Each small icon precedes its caption. When space runs short, captions end in an ellipsis. Hover over a button to read its full name. The reading area starts directly below the page slider. A progress bar appears while the book loads.
 
 On phones, tap the translucent menu button at the top right to see the title and tools. Tap the button again or tap the page to dismiss the menu. Swipe to turn pages. The page slider, page number controls and left toolbar are unavailable on phones.
 

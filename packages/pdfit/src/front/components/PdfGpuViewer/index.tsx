@@ -1057,7 +1057,7 @@ const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, progre
 function ViewerBackground({ children }: { children: ReactNode }) {
   const { subscribe, getColor } = viewerBackgroundPreference;
   const color = useSyncExternalStore(subscribe, getColor, getColor);
-  return <Box style={{ backgroundColor: color }} sx={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', boxSizing: 'border-box', py: 3 }}>
+  return <Box style={{ backgroundColor: color }} sx={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', boxSizing: 'border-box' }}>
     {children}
   </Box>;
 }

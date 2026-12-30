@@ -38,6 +38,11 @@ const StickerPopup = memo(function StickerPopup({ bookKey, onPick, onClose }: Pr
   const { zIndex } = useViewerPopupLayer(collapsed);
   const tags = useMemo(() => stickerTags(items, language), [items, language]);
   const shown = useMemo(() => sortedStickers(model.visible(), language), [items, filter, language, model]);
+  const recent = model.recent();
+  function pick(item: Sticker, button: HTMLElement) {
+    const popup = button.closest('[role="dialog"]')?.getBoundingClientRect();
+    model.picked(item.id, button.querySelector('img')?.naturalWidth ? onPick(item) : null, popup);
+  }
   const title = editor ? editor.remove ? RSC.delete : editor.item ? RSC.manage : RSC.add : RSC.title;
   return <>
     {collapsed && createPortal(<Button variant="contained" startIcon={<ExpandMoreIcon />}
@@ -59,11 +64,22 @@ const StickerPopup = memo(function StickerPopup({ bookKey, onPick, onClose }: Pr
       {offline && !editor && <Alert severity="warning">{t(RSC.offline)}</Alert>}
       {failed && <Alert severity="error" action={!editor && <Button onClick={() => void model.refresh()}>{t(RSC.retry)}</Button>}>{t(RSC.error)}</Alert>}
       {editor ? <StickerEditPage model={model} editor={editor} tags={tags} /> : <>
+        {recent.length > 0 && <Box role="group" aria-label={t(RSC.recent)}
+          sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1, flexWrap: 'wrap' }}>
+          <Typography variant="caption" color="text.secondary">{t(RSC.recent)}</Typography>
+          {recent.map((item, index) => <ButtonBase key={item.id} disabled={busy}
+            aria-label={t(RSC.recent) + ' ' + (index + 1) + ' · ' + (item.tags?.join(', ') || t(RSC.none))}
+            title={item.tags?.join(', ') || t(RSC.none)} onClick={event => pick(item, event.currentTarget)}
+            sx={{ width: 44, height: 44, borderRadius: 2, bgcolor: 'action.hover',
+              '&:hover, &:focus-visible': { bgcolor: 'action.selected' } }}>
+            <img src={stickerUrl(item.id, true)} alt="" draggable={false} width={36} height={36} style={{ objectFit: 'contain' }} />
+          </ButtonBase>)}
+        </Box>}
         <Box role="group" aria-label={t(RSC.title)} sx={{ display: 'flex', flexWrap: 'wrap', gap: .625, mb: 1.5 }}>
           {[null, ...tags].map(tag => <Chip key={tag ?? ''} size="small" label={tag ?? t(RSC.all)}
             aria-pressed={filter === tag} title={tag ?? t(RSC.all)} onClick={() => model.select(tag)}
             color={filter === tag ? 'primary' : 'default'} variant={filter === tag ? 'filled' : 'outlined'}
-            sx={{ fontSize: 12, height: 24, maxWidth: '100%' }} />)}
+            sx={{ fontSize: 12, height: 20, maxWidth: '100%' }} />)}
         </Box>
         {busy ? t(RSC.loading) : !shown.length && t(RSC.empty)}
         <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(104px,100%),1fr))', gap: 1 }}>
@@ -77,10 +93,7 @@ const StickerPopup = memo(function StickerPopup({ bookKey, onPick, onClose }: Pr
               '&:hover, &:focus-within': { borderColor: 'primary.main' } }}>
               <ButtonBase disabled={busy} title={group} aria-label={group + number + ' · ' + label}
                 sx={{ width: '100%', height: 88, borderRadius: 2, '&:hover, &:focus-visible': { bgcolor: 'action.hover' } }}
-                onClick={event => {
-                  const popup = event.currentTarget.closest('[role="dialog"]')?.getBoundingClientRect();
-                  model.picked(event.currentTarget.querySelector('img')?.naturalWidth ? onPick(item) : null, popup);
-                }}>
+                onClick={event => pick(item, event.currentTarget)}>
                 <img src={stickerUrl(item.id, true)} alt="" loading="lazy" draggable={false} width={72} height={72} style={{ objectFit: 'contain' }} />
               </ButtonBase>
               <Box sx={{ display: 'flex', alignItems: 'center', pl: .75, pr: .25, pb: .25 }}>

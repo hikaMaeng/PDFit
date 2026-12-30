@@ -26,6 +26,7 @@ const recentBooksLabel = ['Recently added', '신규등록', '最近添加', 'Añ
 
 const rows = {
   'viewer.sticker.all.button': ['All', '전체', '全部', 'Todo', 'सभी', 'الكل', 'Tout', 'Tudo', 'Все', 'Semua', 'সব', 'すべて'],
+  'viewer.sticker.recent.label': ['Recently used', '최근 사용', '最近使用', 'Usados recientemente', 'हाल में इस्तेमाल किए गए', 'المستخدمة مؤخرًا', 'Utilisés récemment', 'Usados recentemente', 'Недавние', 'Baru digunakan', 'সম্প্রতি ব্যবহৃত', '最近使ったスタンプ'],
   'viewer.sticker.add.button': ['Add', '추가', '添加', 'Añadir', 'जोड़ें', 'إضافة', 'Ajouter', 'Adicionar', 'Добавить', 'Tambah', 'যোগ করুন', '追加'],
   'viewer.sticker.paste.button': ['Paste', '붙여넣기', '粘贴', 'Pegar', 'चिपकाएँ', 'لصق', 'Coller', 'Colar', 'Вставить', 'Tampal', 'পেস্ট করুন', '貼り付け'],
   'viewer.sticker.clipboard.alert': ['Copy a PNG and paste with Ctrl+V.', 'PNG를 복사한 뒤 Ctrl+V로 붙여넣으세요.', '复制 PNG 并按 Ctrl+V 粘贴。', 'Copia un PNG y pulsa Ctrl+V.', 'PNG कॉपी करके Ctrl+V दबाएँ।', 'انسخ PNG والصقه باستخدام Ctrl+V.', 'Copiez un PNG et faites Ctrl+V.', 'Copie um PNG e pressione Ctrl+V.', 'Скопируйте PNG и нажмите Ctrl+V.', 'Salin PNG dan tekan Ctrl+V.', 'PNG কপি করে Ctrl+V চাপুন।', 'PNGをコピーしてCtrl+Vで貼り付けてください。'],

@@ -72,18 +72,56 @@ test('picker folds only when it covers the new sticker or its controls, without 
   model.select('b');
   const { bounds } = placeSticker(documentId, 'id', sticker, viewport, [{ projection, rect: viewport }]);
   assert.deepEqual(bounds, { x: 364, y: 392, width: 112, height: 56 });
-  model.picked(null, viewport);
+  model.picked(sticker.id, null, viewport);
   assert.equal(model.failed, true);
   assert.equal(model.collapsed, false);
-  model.picked(bounds, { ...viewport, x: 500 });
+  model.picked(sticker.id, bounds, { ...viewport, x: 500 });
   assert.equal(model.failed, false);
   assert.equal(model.collapsed, false);
   for (const popup of [viewport, { ...viewport, y: 460 }, { ...viewport, height: 300 }]) {
-    model.picked(bounds, popup);
+    model.picked(sticker.id, bounds, popup);
     assert.equal(model.collapsed, true);
     model.setCollapsed(false);
     assert.equal(model.filter, 'b');
   }
+});
+
+test('recent stickers keep three distinct placements across books, independent of filters', async t => {
+  const storage = new Map();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'window', original);
+    else delete globalThis.window;
+  });
+  globalThis.window = { localStorage: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  } };
+  const items = [sticker, ...['b', 'c', 'd'].map(letter =>
+    ({ ...sticker, id: 'public-' + letter.repeat(64), tags: [letter] }))];
+  const api = { list: async () => ({ stickers: items, offline: false }) };
+  const model = new StickerPickerModel(api);
+  await model.refresh();
+  assert.deepEqual(model.recent(), []);
+  for (const item of items) model.picked(item.id, viewport);
+  model.select('c');
+  model.picked(items[1].id, viewport);
+  model.picked(sticker.id, null);
+  assert.deepEqual(model.visible(), [items[2]]);
+  assert.deepEqual(model.recent(), [items[1], items[3], items[2]]);
+  const reopened = new StickerPickerModel(api);
+  await reopened.refresh();
+  assert.deepEqual(reopened.recent(), model.recent());
+  items.pop();
+  await reopened.refresh();
+  assert.deepEqual(reopened.recent(), [items[1], items[2]]);
+  storage.set([...storage.keys()][0], '{');
+  const invalid = new StickerPickerModel(api);
+  await invalid.refresh();
+  assert.deepEqual(invalid.recent(), []);
+  globalThis.window.localStorage = null;
+  invalid.picked(sticker.id, viewport);
+  assert.deepEqual(invalid.recent(), [sticker]);
 });
 
 test('a quarter-turned page fits a wide sticker by its screen height', () => {
