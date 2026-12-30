@@ -43,6 +43,18 @@ test('does not link to a list, a repeated title, or the table itself', async () 
   assert.deepEqual(result.entries.map(e => e.page), [null, null, 6]);
 });
 
+test('joins wrapped titles, removes running folios and locates each summary in its own chapter', async () => {
+  const pages = {
+    1: '차 례\nCHAPTER 1 모형 1\nCOLUMN 긴 제목의\n나머지 2\n요약 3\n차 례 ⅵ',
+    2: 'CHAPTER 2 실험 6\n새로운 플로 기반 모형의 장점 7\n요약 9\nvii 차례',
+    3: 'CHAPTER 1 모형', 4: 'COLUMN 긴 제목의 나머지', 5: '요약',
+    8: 'CHAPTER 2 실험', 9: '새로운 플로우 기반 모형의 장점', 11: '요약',
+  };
+  const result = await reader(pages)(undefined, undefined, { extracted() {} });
+  assert.deepEqual(result.entries.map(e => e.page), [3, 4, 5, 8, 9, 11]);
+  assert.deepEqual(result.entries.map(e => e.depth), [0, 1, 1, 0, 1, 1]);
+});
+
 test('preview stays private until save, checks the original and refuses concurrent replacement', async () => {
   const original = [{ key: '0', title: '이전 목차', depth: 0, page: 1 }];
   const writes = [];

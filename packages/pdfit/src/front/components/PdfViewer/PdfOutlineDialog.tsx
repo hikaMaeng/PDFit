@@ -212,7 +212,10 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
       <Box sx={{ height: '100%', overflow: 'auto' }}>
       {automatic && (pending ? (
-        <PdfOutlineProgress id={logId} progress={model.progress} linked={0} total={0} retained={false} />
+        <Box sx={{ p: 2, '& > section': { position: 'static', boxShadow: 'none', border: 0, bgcolor: 'transparent' } }}>
+          <LinearProgress aria-label={t(RSC.VIEWER_OUTLINE_AUTO_BUTTON)} />
+          <PdfOutlineProgress id={logId} progress={model.progress} linked={0} total={0} retained={false} />
+        </Box>
       ) : (
         <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
           {model.autoError && <Alert severity="warning" sx={{ mb: 2 }}>{t(autoErrors[model.autoError])}</Alert>}
@@ -304,7 +307,9 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
             event.preventDefault();
             model.applyImportOffset(new FormData(event.currentTarget), pageCount);
           }}>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{t(RSC.VIEWER_OUTLINE_OFFSET_MESSAGE)}</Typography>
+            <Box component="details" open={!automatic}>
+            <Typography component="summary" variant="body2" color="text.secondary" sx={{ cursor: 'pointer', display: 'list-item' }}>{t(RSC.VIEWER_OUTLINE_APPLY_OFFSET_BUTTON)}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ my: 1 }}>{t(RSC.VIEWER_OUTLINE_OFFSET_MESSAGE)}</Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
               <TextField name="printed" size="small" type="number" required sx={{ width: '9rem' }}
                 InputLabelProps={{ shrink: true }}
@@ -313,6 +318,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
                 InputLabelProps={{ shrink: true }}
                 label={t(RSC.VIEWER_OUTLINE_PHYSICAL_PAGE_LABEL)} inputProps={{ min: 1, max: pageCount, step: 1 }} />
               <Button type="submit" size="small">{t(RSC.VIEWER_OUTLINE_APPLY_OFFSET_BUTTON)}</Button>
+            </Box>
             </Box>
           </Box>
         )}

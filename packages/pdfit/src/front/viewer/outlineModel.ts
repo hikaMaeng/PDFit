@@ -139,11 +139,11 @@ export class OutlineModel {
     this.mode = 'view';
     this.autoRange = undefined;
     this.autoError = undefined;
+    this.importedRows = [];
     this.draft.length = 0;
     this.error = null;
     if (this.imported) {
       this.imported = null;
-      this.importedRows = [];
       this.progress.clear();
     }
   }
@@ -263,7 +263,8 @@ export class OutlineModel {
     const entries = this.imported.entries.map((entry) => {
       const label = Number(this.importedRows[Number(entry.key)]?.printed);
       const page = label + physical - printed;
-      return entry.page === null && Number.isInteger(label) && label > 0 && page >= 1 && page <= pageCount
+      const inContents = this.autoRange && page >= this.autoRange.start && page <= this.autoRange.end;
+      return !inContents && entry.page === null && Number.isInteger(label) && label > 0 && page >= 1 && page <= pageCount
         ? { ...entry, page } : entry;
     });
     if (!Number.isInteger(printed) || printed < 1 || !Number.isInteger(physical)

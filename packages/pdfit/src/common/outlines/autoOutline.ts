@@ -10,6 +10,8 @@ export interface AutoOutlineRequest {
 }
 
 const marker = /^(?:목차|차례|contents|tableofcontents|目次|目录|目錄)$/i;
+const runningTitle = /^(?:(?:목차|차례|contents)(?:[ivxlcdm]+|\d+)|(?:[ivxlcdm]+|\d+)(?:목차|차례|contents))$/i;
+const chapter = /^(?:(?:chapter|part)\s*\d+|제?\s*\d+\s*[장부편]|appendix\s+[a-z])[\s:._-]+\S/i;
 const compact = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const heading = /^(?:(?:chapter|part)\s*\d+|제?\s*\d+\s*[장부편]|\d+(?:\s*\.\s*\d+)+)(?=[\s:._-]|$)/i;
 const folio = /(?:\s+|[.·…_⋯∙•|]{2,})\d{1,5}$/;
@@ -25,7 +27,7 @@ function inspect(lines: string[]) {
   const ascending = pages.filter((p, i) => !i || p >= pages[i - 1]).length >= pages.length * 0.8;
   const dense = ascending && numbered.length >= 2 && numbered.length * 2 >= body.length;
   const strong = dense && new Set(pages).size >= 3 && numbered.some(line => heading.test(line) || /[.…·]{2,}/.test(line));
-  return { index, dense, strong, marked: index >= 0 && (numbered.length || body.filter(s => heading.test(s)).length >= 2) };
+  return { index, dense, strong, marked: index >= 0 && (numbered.length > 0 || body.filter(s => heading.test(s)).length >= 2) };
 }
 
 function locate(pages: Map<number, string[]>) {
@@ -44,24 +46,39 @@ function extract(pages: Map<number, string[]>, range: Range) {
   const lines: string[] = [];
   for (let n = range.start; n <= range.end; n++) {
     const page = pages.get(n)!;
-    for (const line of page.slice(inspect(page).index + 1)) {
+    const body = page.slice(inspect(page).index + 1).filter(line => !runningTitle.test(compact(line)));
+    for (let i = 0; i < body.length; i++) {
+      let line = body[i];
       if (/^\d+$/.test(line)) {
         const previous = lines.at(-1);
         if (previous && !folio.test(previous)) lines[lines.length - 1] += ' ... ' + line;
-      } else if (/\p{L}/u.test(line) && !marker.test(compact(line)) && !/^(?:[ivxlcdm]+|(?:목차|차례|contents)\s*\d+)$/i.test(line)) {
-        lines.push(line.replace(/\s+(\d{1,5})$/, (suffix, number) =>
-          /^(chapter|part)\s+\d+$/i.test(line) ? suffix : ' ... ' + number));
+      } else if (/\p{L}/u.test(line) && !marker.test(compact(line)) && !/^[ivxlcdm]+$/i.test(line)) {
+        const next = body[i + 1];
+        if (next && !folio.test(line) && !chapter.test(line) && !heading.test(next) && folio.test(next)
+          && (line.length >= 22 || /^(?:column\b|\d+\.\d+)/i.test(line))) {
+          line += ' ' + next;
+          i++;
+        }
+        lines.push(/^(chapter|part)\s+\d+$/i.test(line) ? line : line.replace(/\s+(\d{1,5})$/, ' ... $1'));
       }
     }
   }
   const rows = parseOutlineText(lines.join('\n'));
   const printed = rows.filter(row => row.printed).length;
-  return rows.filter(row => row.printed || heading.test(row.title) || !printed || printed * 2 < rows.length);
+  let insideChapter = false;
+  return rows.filter(row => row.printed || heading.test(row.title) || !printed || printed * 2 < rows.length)
+    .map(row => {
+      if (chapter.test(row.title)) insideChapter = true;
+      else if (/^(?:찾아보기|색인|index|참고문헌|references)$/i.test(row.title)) insideChapter = false;
+      else if (insideChapter && !row.depth) row.depth = 1;
+      return row;
+    });
 }
 
 // Index the titles once. Each page contributes at most one score per entry, even for repeated running heads.
 function matcher(rows: OutlineTextRow[]) {
   const exact = new Map<string, number[]>(), sections = new Map<string, number[]>();
+  const fragments = new Map<string, number[]>();
   const titles = rows.map(row => compact(row.title));
   function register(map: Map<string, number[]>, key: string, i: number) {
     if (!key) return;
@@ -73,6 +90,10 @@ function matcher(rows: OutlineTextRow[]) {
     register(exact, titles[i], i);
     const bare = compact(row.title.replace(heading, ''));
     if (bare !== titles[i] && bare.length >= 2) register(exact, bare, i);
+    if (titles[i].length >= 7) {
+      register(fragments, titles[i].slice(0, 3), i);
+      register(fragments, titles[i].slice(-3), i);
+    }
     register(sections, row.index, i);
   });
   const hits = rows.map(() => new Map<number, number>());
@@ -83,10 +104,21 @@ function matcher(rows: OutlineTextRow[]) {
     const record = (i: number, score: number) => found.set(i, Math.max(found.get(i) ?? 0, score));
     lines.forEach((line, at) => {
       if (line.length > 200) return;
-      for (const text of [line, line + (lines[at + 1] ?? '')]) {
+      for (const text of at + 1 < lines.length ? [line, line + lines[at + 1]] : [line]) {
         const key = compact(text);
         const matches = exact.get(key);
-        if (matches?.length === 1) record(matches[0], titles[matches[0]] === key ? 3 : 2);
+        for (const i of matches ?? []) {
+          if (titles[i] === key || matches?.length === 1) record(i, titles[i] === key ? 3 : 2);
+        }
+        // Allow minor OCR differences on heading lines, without matching a phrase inside a paragraph.
+        if (!matches && key.length >= 6 && !folio.test(text)) {
+          for (const part of [key.slice(0, 3), key.slice(-3)]) {
+            for (const i of fragments.get(part) ?? []) {
+              if (rows[i].index || Math.abs(key.length - titles[i].length) > 2) continue;
+              if (titleSimilarity(titles[i], key) >= 0.8) record(i, 1);
+            }
+          }
+        }
         const index = /^(\d+(?:\s*\.\s*\d+)+)/.exec(text)?.[1]?.replace(/\s/g, '');
         if (index && !folio.test(text)) {
           for (const i of sections.get(index) ?? []) {
@@ -95,7 +127,10 @@ function matcher(rows: OutlineTextRow[]) {
         }
       }
     });
-    if (found.size >= 5 || (found.size >= 3 && found.size * 3 >= lines.length)) return;
+    const distinct = new Set([...found.keys()].map(i => titles[i])).size;
+    if (distinct >= 5 || (distinct >= 3 && distinct * 3 >= lines.length)) {
+      for (const i of found.keys()) if (!chapter.test(rows[i].title)) found.delete(i);
+    }
     for (const [i, score] of found) hits[i].set(page, score);
   }
 
@@ -109,11 +144,13 @@ function matcher(rows: OutlineTextRow[]) {
       if (hits[i].size === 1) limit = hits[i].keys().next().value!;
     }
     let lower = 1;
+    const linkedTitles = new Map<string, number>();
     for (const [i, entry] of entries.entries()) {
-      const options = [...hits[i]].filter(([page]) => page >= lower && page <= bounds[i])
+      const options = [...hits[i]].filter(([page]) => page >= lower && page <= bounds[i] && page !== linkedTitles.get(titles[i]))
         .sort((a, b) => b[1] - a[1]);
       if (!options.length || options[0][1] === options[1]?.[1]) continue;
       entry.page = lower = options[0][0];
+      linkedTitles.set(titles[i], entry.page);
     }
     return entries;
   }
