@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { defaultInferencePolicy, parseInferencePolicy } from '../dist/common/protocol/ai-model/index.js';
+import { promptDigest, sendInference, withInferencePolicy } from '../dist/server/services/inferencePolicy.js';
 import { recognizeImageText } from '../dist/server/ocr/visionOcr.js';
 import { AiModelQueue } from '../dist/server/services/aiModelQueue.js';
 import { streamAiChatCompletion, streamAiCompletion } from '../dist/server/services/aiModelRequest.js';
@@ -180,4 +182,115 @@ test('source verification rejects output token keys in all workspaces', async (t
   for (const key of ['max_completion_tokens', 'maxOutputTokens', 'num_predict']) {
     assert.ok(rejected.stderr.includes(`LLM requests may not set ${key}.`));
   }
+});
+
+test('the final request inserts, recognizes and replaces the shared prompt without editing conversation history', async () => {
+  const calls = [];
+  let policy = defaultInferencePolicy;
+  const request = withInferencePolicy(async (_, init) => {
+    calls.push(JSON.parse(init.body));
+    return mockCompletion();
+  }, async () => policy);
+  const task = { role: 'system', content: 'feature instructions' };
+  const user = { role: 'user', content: 'read' };
+  const messages = Object.freeze([task, user]);
+  const send = (messages) => streamAiChatCompletion(url, { model: 'test', messages, tools: [] }, { request, context: { kind: 'chat' } });
+  await send(messages);
+  assert.deepEqual(calls[0].messages, messages);
+  policy = { ...policy, systemPrompt: 'first' };
+  await send(messages);
+  await send(calls[1].messages);
+  assert.deepEqual(calls[1].messages, [{ role: 'system', content: 'first' }, ...messages]);
+  assert.deepEqual(calls[2], calls[1]);
+  policy = { ...policy, systemPrompt: 'second', previousPrompts: [promptDigest('first')] };
+  await send(calls[2].messages);
+  assert.deepEqual(calls[3].messages, [{ role: 'system', content: 'second' }, ...messages]);
+  await send([{ role: 'user', content: 'second' }]);
+  assert.deepEqual(calls[4].messages.map(m => m.role), ['system', 'user']);
+  await recognizeImageText({ baseUrl: 'http://example.test/v1', model: 'qwen4-35b' },
+    { bytes: Buffer.from('image'), type: 'image/png' }, request);
+  assert.deepEqual(calls[5].messages[0], { role: 'system', content: 'second' });
+  assert.equal(calls[5].logit_bias, undefined);
+  await assert.rejects(request(url, { method: 'POST' }), /sendInference/);
+  assert.equal(calls.length, 6);
+});
+
+test('Korean bias uses the target language, tokenizer and account policy on every attempt', async () => {
+  let policy = { ...defaultInferencePolicy, hanBias: -60, temperature: 0, reasoning: false };
+  const calls = [];
+  const request = withInferencePolicy(async (_, init) => {
+    calls.push(JSON.parse(init.body));
+    return mockCompletion();
+  }, async () => policy);
+  const send = async (context, model = 'qwen/qwen4-35b-a3b') => {
+    await streamAiChatCompletion(url, { model, messages: [], temperature: 1, reasoning_effort: 'medium' }, { context, request });
+    return calls.at(-1);
+  };
+  const chat = { kind: 'chat', question: '物质이 뭐지?' };
+  const first = await send(chat);
+  assert.equal(Object.keys(first.logit_bias).length, 58_913);
+  assert.ok(Object.values(first.logit_bias).every(n => n === -60));
+  assert.equal(first.temperature, 0);
+  assert.equal(first.reasoning_effort, 'none');
+  assert.equal((await send(chat, 'other')).logit_bias, undefined);
+  assert.equal((await send({ kind: 'translation', language: 'zh', question: '한국어' })).logit_bias, undefined);
+  assert.equal((await send({ kind: 'chat', question: 'English' })).logit_bias, undefined);
+  const id = Object.keys(first.logit_bias)[0];
+  policy = { ...policy, modelBias: { 'qwen/qwen4-35b-a3b': { [id]: -77 } } };
+  assert.equal((await send({ kind: 'translation', language: 'ko-KR' })).logit_bias[id], -77);
+  policy = { ...defaultInferencePolicy };
+  const comic = { kind: 'comic', language: 'ko' };
+  const upstream = (await send(comic)).logit_bias;
+  policy = { ...policy, suppressHan: false, modelBias: {} };
+  await sendInference(request, url, comic, {
+    body: { model: 'qwen4-35b', messages: [], logit_bias: { ...upstream, '999999': -4 } },
+  });
+  assert.deepEqual(calls.at(-1).logit_bias, { '999999': -4 });
+  assert.equal((await send(chat)).logit_bias, undefined);
+  assert.equal(parseInferencePolicy({ ...policy, modelBias: { foo: { '-1': 1 } } }), null);
+  assert.equal(parseInferencePolicy({ ...policy, modelBias: { foo: { '12': 101 } } }), null);
+  assert.equal(parseInferencePolicy({ ...policy, hanBias: 0 }), null);
+  assert.equal(parseInferencePolicy({ ...policy, systemPrompt: '   ' }).systemPrompt, '');
+});
+
+test('account policies stay separate and every media transport checks policy without adding chat fields', async () => {
+  const request = (systemPrompt) => withInferencePolicy(async (_, { body }) => Response.json(JSON.parse(body)),
+    async () => ({ ...defaultInferencePolicy, systemPrompt }));
+  const send = async (prompt) => (await sendInference(request(prompt), url, { kind: 'comic' }, { body: { messages: [] } })).json();
+  const results = await Promise.all(['one', 'two'].map(send));
+  assert.deepEqual(results.map(r => r.messages[0].content), ['one', 'two']);
+  for (const kind of ['speech', 'embedding', 'image']) {
+    const body = { model: 'media', input: 'data' };
+    const response = await sendInference(request('private'), url, { kind }, { body });
+    assert.deepEqual(await response.json(), body);
+    const failed = withInferencePolicy(() => assert.fail(), async () => { throw new Error('unavailable'); });
+    await assert.rejects(sendInference(failed, url, { kind }, { body }), /unavailable/);
+  }
+  await assert.rejects(sendInference(request('private'), url, { kind: 'comic' }, { body: { max_tokens: 2 } }),
+    { code: 'OUTPUT_TOKEN_PARAMETER' });
+});
+
+test('the build rejects raw transports, aliases, SDKs and direct model payloads', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'pdfit-outbound-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const dir = join(root, 'apps/pdfit/src/server');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(root, 'package.json'), JSON.stringify({ workspaces: ['apps/pdfit'] }));
+  const cases = {
+    raw: "fetch(url, options)",
+    alias: "const bypass = globalThis.fetch; bypass(url, options)",
+    injected: "function direct(run: typeof fetch) { return run(url, opts); }",
+    sdk: "import OpenAI from 'openai'",
+    constructed: "post(JSON.stringify({ model, messages }))",
+    custom: "call(base + '/images/generations', data)",
+    proxy: "fetchAiModel(url, init)",
+    rawClient: "import { request as post } from 'node:https'",
+    incomplete: "streamAiCompletion(url, payload, { request })",
+    anonymous: "sendInference(fetch, url, context, init)",
+  };
+  for (const [name, code] of Object.entries(cases)) await writeFile(join(dir, name + '.ts'), code);
+  const script = fileURLToPath(new URL('../scripts/check-llm-request-parameters.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [script, root], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  for (const name of Object.keys(cases)) assert.ok(result.stderr.includes(name + '.ts:'), result.stderr);
 });

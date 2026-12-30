@@ -130,7 +130,7 @@ export async function recognizeImageText(
         ],
       }],
     }, {
-      headers: server.headers,
+      context: { kind: 'ocr' }, headers: server.headers,
       request,
       timeoutMs, requestQueue: server.requestQueue, concurrency: visionOcrConcurrency(server), priority, onProgress,
       signal: signal ? AbortSignal.any([signal, guard.signal]) : guard.signal,

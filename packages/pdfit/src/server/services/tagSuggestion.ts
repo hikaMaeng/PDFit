@@ -303,7 +303,7 @@ export function createOpenAiCompatibleTagSuggestionProvider(
       ],
     }, {
       request,
-      headers: config.headers,
+      context: { kind: 'tags', language: 'ko' }, headers: config.headers,
       timeoutMs: config.timeoutMs,
       signal, requestQueue: config.requestQueue, concurrency: config.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground, onProgress: onModelProgress,
     });

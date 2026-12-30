@@ -52,9 +52,9 @@ Robo tries each lesson at most twice. If no candidate passes, the viewer pauses.
 
 ## Korean token bias
 
-When the viewer language is Korean and the default LLM is `qwen4-35b` or `qwen4-35b-a3b`, [Neuron Robo](../src/server/book-bot/robo/idea.ts#generateRoboIdea) sets `logit_bias` to `-80` per token for 58,913 tokens containing Han, hiragana or katakana characters and no Hangul. The [token table](../src/server/book-bot/koreanLogitBias.ts#bookBotKoreanLogitBias) matches ComicAI's table and uses Qwen4-35B-A3B tokenizer revision `c93e56b88723044caa5fb44d752795e41f7a0cc8`. Other tokenizers use their own token IDs and receive no bias table. [Tokenizer source](https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/c93e56b88723044caa5fb44d752795e41f7a0cc8) · [Bundled license](../src/server/book-bot/assets/Qwen4-LICENSE)
+When the viewer language is Korean and the default LLM is `qwen4-35b` or `qwen4-35b-a3b`, the [inference policy](api.md#ai-model-requests) defaults `logit_bias` to `-80` per token for 58,913 tokens containing Han, hiragana or katakana characters and no Hangul. The [token table](../src/server/services/koreanTokenBias.ts#koreanTokenBias) matches ComicAI's table and uses Qwen4-35B-A3B tokenizer revision `c93e56b88723044caa5fb44d752795e41f7a0cc8`. Other tokenizers use their own token IDs and receive no bias table. [Tokenizer source](https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/c93e56b88723044caa5fb44d752795e41f7a0cc8) · [Bundled license](../src/server/book-bot/assets/Qwen4-LICENSE)
 
-The table applies to drafts, reviews and retries. This covers lessons, quizzes and feedback on each choice. The model names also accept the `qwen/` prefix. Saved messages keep their original text.
+The preset covers Korean viewer bot and librarian replies as well as Neuron Robo drafts, reviews and retries. This covers lessons, quizzes and feedback on each choice. The model names also accept the `qwen/` prefix. Saved messages keep their original text.
 
 ## Outline from saved OCR
 

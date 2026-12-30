@@ -9,7 +9,7 @@ import { aiModelTimeoutMs, chatPreferences, DEFAULT_TTS_VOICE } from '@pdfit/pdf
 import {
   createViewerAiRouter, viewerAiSignal, createLibraryCommentsRouter, createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
   EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
-  AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiChatCompletion, searchPublicWeb,
+  withInferencePolicy, AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiChatCompletion, searchPublicWeb,
 } from '@pdfit/pdfit/server';
 import { createBot2Router } from '@pdfit/bot2/server';
 import { createLibrarianRouter, type LibrarianRouterOptions } from '@pdfit/librarian/server';
@@ -77,18 +77,18 @@ export async function createAccountWorkspace(
   await settings.loadConcurrency();
   const embeddings = new EmbeddingStore(pool, { hideUnavailableBooks: true });
   // AI server addresses are unrestricted: each account calls whatever it saved in its own database.
-  const modelRequest: typeof fetch = (input, init) => {
+  const modelRequest = withInferencePolicy((input, init) => {
     if (installationOwner) return fetchAiModel(input, { ...init, redirect: 'error' });
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     for (const name of [...headers.keys()]) if (routingHeader.test(name)) headers.delete(name);
     return fetchAiModel(input, { ...init, headers, redirect: 'error' });
-  };
+  }, () => settings.inferencePolicy());
   const mcpOrigins = allowedMcpOrigins();
   const mcp = createMcpSettings(pool, address => {
     const url = parseAiUrl(address);
     return installationOwner || (!!url && mcpOrigins.has(url.origin));
   }, modelRequest);
-  const embedding = new EmbeddingService(embeddings, choice => settings.embeddingEndpoint(choice), installationOwner ? undefined : new EmbeddingClient(modelRequest));
+  const embedding = new EmbeddingService(embeddings, choice => settings.embeddingEndpoint(choice), new EmbeddingClient(modelRequest));
   const studyComics = createStudyComicStore(pool);
   let queuedWork = installationOwner;
   const studyEducation = createStudyEducationStore(pool);
@@ -165,7 +165,7 @@ export async function createAccountWorkspace(
       },
       onBatchActivity: active => { queuedWork = active; },
       store: studyComics, education: studyEducation, comicAiToken: token,
-      request: installationOwner || comicAccess ? scopedComicRequest : modelRequest,
+      request: installationOwner || comicAccess ? withInferencePolicy(scopedComicRequest, () => settings.inferencePolicy()) : modelRequest,
       resolveComicAiText: async () => {
         const selected = await comicText.resolve();
         return selected && { ...selected, connectionVersion: version(selected.connectionVersion) };
@@ -186,7 +186,7 @@ export async function createAccountWorkspace(
   const unsupportedUsage = new Set<string>();
   // Both bots call the account's default model the same way; each keeps its own conversation state.
   const botComplete = async (...args: Parameters<LibrarianRouterOptions['complete']>) => {
-    const [messages, tools, signal, progress, routing, stream, viewerSessionId] = args;
+    const [messages, tools, signal, progress, routing, stream, viewerSessionId, question] = args;
     const model = await resolveChat();
     if (!model) throw new Error('Select a default LLM in PDFit AI settings');
     const started = Date.now();
@@ -206,7 +206,7 @@ export async function createAccountWorkspace(
       model: model.model, messages, temperature: 0.2, ...chatPreferences(model.preferences),
       ...(includeUsage && { stream_options: { include_usage: true } }),
       ...(tools.length ? { tools, tool_choice: 'auto' } : {}),
-    }, { signal, queueSignal: signal, headers, request: modelRequest,
+    }, { context: { kind: 'chat', question }, signal, queueSignal: signal, headers, request: modelRequest,
       requestQueue: model.requestQueue, timeoutMs: model.timeoutMs, priority: AI_MODEL_PRIORITY.interactive,
       onStarted: () => { queueMs = Date.now() - started; progress?.('generating'); },
       onQueued: () => progress?.('queued'), onHttpStatus: (_status, value) => { backend = value; },
@@ -266,7 +266,7 @@ export async function createAccountWorkspace(
   router.use(createGestureRouter(pool));
   router.use('/api/settings/mcp', createMcpRouter(mcp));
   router.use('/api/settings', createSettingsRouter(
-    settings, embedding, installationOwner ? undefined : modelRequest,
+    settings, embedding, modelRequest,
   ));
   router.use(FREE_DRIVE_PATH, await createPdfitFreeDriveRouter(
     pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, fetch, false, memoryCache,

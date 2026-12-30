@@ -37,7 +37,7 @@ export async function generateSummary(pages: SummarySource['pages'], options: Pa
   const answer = await streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
     model: model.model, messages: summaryMessages(pages), temperature: 0, reasoning_effort: 'low', ...chatPreferences(model.preferences),
   }, {
-    signal, request: options.request, headers: model.headers, timeoutMs: model.timeoutMs,
+    context: { kind: 'summary', question: pages.find(page => page.position === 'current')?.text }, signal, request: options.request, headers: model.headers, timeoutMs: model.timeoutMs,
     requestQueue: model.requestQueue, concurrency: model.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground,
   });
   signal.throwIfAborted();

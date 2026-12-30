@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Tab, Tabs, Typography } from '@mui/material';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
+import TuneIcon from '@mui/icons-material/Tune';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import VideocamOutlinedIcon from '@mui/icons-material/VideocamOutlined';
@@ -15,15 +16,16 @@ interface PdfitSettingsPageProps {
   onSelectTab?: (tab: string) => void;
   accountSettings?: { email?: string; label: string; content: ReactNode };
   aiSettings?: ReactNode;
+  policySettings?: { label: string; content: ReactNode };
   mcpSettings?: { label: string; content: ReactNode };
   educationSettings?: ReactNode;
 }
 
-export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, mcpSettings, educationSettings }: PdfitSettingsPageProps) {
+export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, policySettings, mcpSettings, educationSettings }: PdfitSettingsPageProps) {
   const { t } = usePdfitI18n();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
-  const tabs = ['media', ...(aiSettings ? ['ai'] : []), ...(mcpSettings ? ['mcp'] : []), ...(educationSettings && (aiSettings || accountSettings) ? ['education'] : []),
+  const tabs = ['media', ...(aiSettings ? ['ai'] : []), ...(policySettings ? ['policy'] : []), ...(mcpSettings ? ['mcp'] : []), ...(educationSettings && (aiSettings || accountSettings) ? ['education'] : []),
     ...(accountSettings ? ['account'] : [])];
   const tab = requested && tabs.includes(requested) ? requested : accountSettings ? 'account' : aiSettings ? 'ai' : 'media';
   return <Box>
@@ -42,6 +44,8 @@ export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, mc
           icon={<PersonOutlineIcon fontSize="small" />} iconPosition="start" label={accountSettings.label} />}
         {aiSettings && <Tab value="ai" id="settings-tab-ai" aria-controls="settings-panel-ai"
           icon={<SmartToyIcon fontSize="small" />} iconPosition="start" label={t('aiServers')} />}
+        {policySettings && <Tab value="policy" id="settings-tab-policy" aria-controls="settings-panel-policy"
+          icon={<TuneIcon fontSize="small" />} iconPosition="start" label={policySettings.label} />}
         {mcpSettings && <Tab value="mcp" id="settings-tab-mcp" aria-controls="settings-panel-mcp"
           icon={<ExtensionOutlinedIcon fontSize="small" />} iconPosition="start" label={mcpSettings.label} />}
         {educationSettings && <Tab value="education" id="settings-tab-education" aria-controls="settings-panel-education"
@@ -55,6 +59,9 @@ export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, mc
     </Box>}
     {aiSettings && <Box role="tabpanel" hidden={tab !== 'ai'} id="settings-panel-ai" aria-labelledby="settings-tab-ai" sx={{ pt: 3 }}>
       {tab === 'ai' && aiSettings}
+    </Box>}
+    {policySettings && <Box role="tabpanel" hidden={tab !== 'policy'} id="settings-panel-policy" aria-labelledby="settings-tab-policy" sx={{ pt: 3 }}>
+      {tab === 'policy' && policySettings.content}
     </Box>}
     {mcpSettings && <Box role="tabpanel" hidden={tab !== 'mcp'} id="settings-panel-mcp" aria-labelledby="settings-tab-mcp" sx={{ pt: 3 }}>
       {tab === 'mcp' && mcpSettings.content}

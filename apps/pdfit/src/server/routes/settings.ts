@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { ActiveModelConflict, type AiServerInput, type PostgresSettingsStore } from '../services/settingsStore.js';
 import { createAiProgressResponse, type EmbeddingService } from '@pdfit/pdfit/server';
-import { AI_MODEL_MAX_TIMEOUT_MINUTES, isAiMediaModel, isAiModelTimeoutMinutes, MEDIA_MODEL_LIMIT, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
+import { INFERENCE_POLICY_ROUTE, parseInferencePolicy, AI_MODEL_MAX_TIMEOUT_MINUTES, isAiMediaModel, isAiModelTimeoutMinutes, MEDIA_MODEL_LIMIT, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import { translateDisplayTexts, type DisplayTranslationLanguage } from '../services/displayTranslation.js';
 import { BOOK_BOT_MAX_CONTEXT_TOKENS, BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens } from '@pdfit/pdfit/common/protocol/book-bot';
 import { DEFAULT_AI_MODELS_ROUTE, EMBEDDING_TABLES_ROUTE, type AiServerSaved, isLanguageModel, isEmbeddingModel, parseDefaultAiModelUpdate } from '@pdfit/pdfit/common/protocol/embedding-search';
@@ -49,6 +49,18 @@ export function createSettingsRouter(
   store: PostgresSettingsStore, embedding: EmbeddingService, request?: typeof fetch,
 ): Router {
   const router = Router();
+
+  router.get(INFERENCE_POLICY_ROUTE, async (_req, res, next) => {
+    try { res.set('Cache-Control', 'no-store').json(parseInferencePolicy(await store.inferencePolicy())); }
+    catch (error) { next(error); }
+  });
+
+  router.put(INFERENCE_POLICY_ROUTE, async (req, res, next) => {
+    const policy = parseInferencePolicy(req.body);
+    if (!policy) { res.sendStatus(400); return; }
+    try { await store.saveInferencePolicy(policy); res.json(policy); }
+    catch (error) { next(error); }
+  });
 
   router.get(DEFAULT_AI_MODELS_ROUTE, async (_req, res, next) => {
     try { res.json(await store.defaultModels()); } catch (error) { next(error); }

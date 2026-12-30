@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Pool, type PoolClient } from 'pg';
-import { AiModelQueue, aiModelQueueKey, chatCompletionsUrl, EmbeddingStore, type EmbeddingEndpoint } from '@pdfit/pdfit/server';
-import { aiModelTimeoutMs, AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_CONCURRENCY, DEFAULT_AI_MODEL_ROLES, DEFAULT_MEDIA_MODEL_ROLES, legacyMediaModelField, legacyMediaModels, MEDIA_MODEL_ROLES, type AiMediaModel, type AiServerModels, type DefaultAiModelRole, type DefaultMediaModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
+import { promptDigest, type AccountPolicy, AiModelQueue, aiModelQueueKey, chatCompletionsUrl, EmbeddingStore, type EmbeddingEndpoint } from '@pdfit/pdfit/server';
+import { defaultInferencePolicy, parseInferencePolicy, type InferencePolicy, aiModelTimeoutMs, AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_CONCURRENCY, DEFAULT_AI_MODEL_ROLES, DEFAULT_MEDIA_MODEL_ROLES, legacyMediaModelField, legacyMediaModels, MEDIA_MODEL_ROLES, type AiMediaModel, type AiServerModels, type DefaultAiModelRole, type DefaultMediaModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 import type { DefaultAiModels, EmbeddingModel, LanguageModelCandidate, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 
 import type { AiServer, AiServerInput, AiServerPatch } from '@pdfit/pdfit/common/protocol/embedding-search';
@@ -68,6 +68,34 @@ export class PostgresSettingsStore {
   private limitsWrites: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly pool: Pool) {}
+
+  async inferencePolicy(db: Pool | PoolClient = this.pool): Promise<AccountPolicy> {
+    const { rows } = await db.query<{ value: string }>(
+      "SELECT value FROM app_settings WHERE key = 'inference-policy-v1'" + (db === this.pool ? '' : ' FOR UPDATE'));
+    if (!rows.length) return defaultInferencePolicy;
+    const stored = JSON.parse(rows[0].value);
+    const policy = parseInferencePolicy(stored);
+    if (!policy) throw new Error('Invalid stored inference policy');
+    return { ...policy, previousPrompts: stored.previousPrompts ?? [] };
+  }
+
+  async saveInferencePolicy(policy: InferencePolicy) {
+    const db = await this.pool.connect();
+    try {
+      await db.query('BEGIN');
+      await db.query("INSERT INTO app_settings(key, value) VALUES ('inference-policy-v1', $1) ON CONFLICT DO NOTHING",
+        [JSON.stringify(defaultInferencePolicy)]);
+      const previous = await this.inferencePolicy(db);
+      const digests = new Set(previous.previousPrompts);
+      if (previous.systemPrompt && previous.systemPrompt !== policy.systemPrompt) digests.add(promptDigest(previous.systemPrompt));
+      await db.query("UPDATE app_settings SET value = $1, updated_at = EXTRACT(EPOCH FROM NOW())::BIGINT WHERE key = 'inference-policy-v1'",
+        [JSON.stringify({ ...policy, previousPrompts: [...digests] })]);
+      await db.query('COMMIT');
+    } catch (error) {
+      await db.query('ROLLBACK');
+      throw error;
+    } finally { db.release(); }
+  }
 
   async loadConcurrency() {
     const { concurrency } = await this.defaultModels();

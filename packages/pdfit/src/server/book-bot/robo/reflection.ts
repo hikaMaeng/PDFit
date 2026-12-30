@@ -2,7 +2,6 @@ import { chatPreferences } from '../../../common/protocol/ai-model/index.js';
 import type { BookBotBook } from '../../../common/protocol/book-bot/index.js';
 import { ROBO_NOTE_LIMIT } from '../../../common/protocol/book-bot/roboFeedback.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../../services/aiModelRequest.js';
-import { bookBotKoreanLogitBias } from '../koreanLogitBias.js';
 import type { BookBotModelConfig, RoboReflectionBatch, RoboSignal } from '../types.js';
 import type { RoboOptions } from './idea.js';
 import { roboRelay } from './prefix.js';
@@ -65,7 +64,6 @@ export function createRoboReflection(options: RoboServerOptions) {
   }
 
   async function ask(model: BookBotModelConfig, batch: RoboReflectionBatch, language: string, signal: AbortSignal) {
-    const logitBias = await bookBotKoreanLogitBias(model.model, language);
     const messages = [
       { role: 'system', content: reflectionPrompt(language) },
       { role: 'user', content: JSON.stringify(reflectionInput(batch, language)) },
@@ -74,9 +72,9 @@ export function createRoboReflection(options: RoboServerOptions) {
     const relay = roboRelay(model);
     const complete = () => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
       model: model.model, ...chatPreferences(model.preferences), temperature: model.preferences?.temperature ?? .2,
-      ...(logitBias && { logit_bias: logitBias }), messages,
+      messages,
     }, {
-      ...relay, request: options.request, signal, priority: AI_MODEL_PRIORITY.background,
+      ...relay, context: { kind: 'robo', language }, request: options.request, signal, priority: AI_MODEL_PRIORITY.background,
       requestQueue: model.requestQueue, concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
     });
     const first = await complete();

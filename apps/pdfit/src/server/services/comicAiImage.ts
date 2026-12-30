@@ -1,3 +1,4 @@
+import { sendInference } from '@pdfit/pdfit/server';
 import type { AccountSettingsGrant } from '../accounts/settings.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -55,29 +56,30 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
       headers.set('Accept', 'application/json');
       headers.delete('Content-Type');
       headers.delete('Content-Length');
-      let body: string | FormData;
+      let body: object;
       if (route === 'edits') {
-        body = new FormData();
+        const form = new FormData();
+        body = form;
         for (const [key, value] of Object.entries({ model, prompt, size, quality, output_format: 'png', n: '1' })) {
-          body.set(key, value);
+          form.set(key, value);
         }
         for (const [index, reference] of references.entries()) {
           const bytes = Uint8Array.from(Buffer.from(reference, 'base64'));
-          body.append('image[]', new Blob([bytes], { type: 'image/png' }), `reference-${index}.png`);
+          form.append('image[]', new Blob([bytes], { type: 'image/png' }), `reference-${index}.png`);
         }
       } else {
         headers.set('Content-Type', 'application/json');
-        body = JSON.stringify({
+        body = {
           model,
           prompt: omitReferences ? prompt + ' No reference images are attached. Use the written cast and costume descriptions.' : prompt,
           size, quality, output_format: 'png', n: 1,
           ...(model === seededImageModel && seed !== undefined && { seed }),
           ...(textOnly && { response_format: 'b64_json' }),
           ...(textOnly && options.negativePrompt && { negative_prompt: options.negativePrompt }),
-        });
+        };
       }
       await requestQueue.run({ signal: abort.signal, priority: AI_MODEL_PRIORITY.interactive, timeoutMs }, async (signal) => {
-        const response = await request(url, { method: 'POST', headers, body, redirect: 'error', signal });
+        const response = await sendInference(request, url, { kind: 'image' }, { method: 'POST', headers, body, redirect: 'error', signal });
         console.info('[comicai-image]', JSON.stringify({ serverId: server.id, model, route,
           omittedReferences: omitReferences ? references.length : 0, status: response.status }));
         res.status(response.status).type('application/json');

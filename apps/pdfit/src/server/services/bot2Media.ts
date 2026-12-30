@@ -1,3 +1,4 @@
+import { sendInference } from '@pdfit/pdfit/server';
 import { AI_MODEL_PRIORITY } from '@pdfit/pdfit/server';
 import { DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import type { PostgresSettingsStore } from './settingsStore.js';
@@ -15,9 +16,9 @@ export function createBot2Media(settings: Pick<PostgresSettingsStore, 'resolveMe
       headers.set('Content-Type', 'application/json');
       headers.set('Accept', 'application/json');
       return endpoint.requestQueue.run({ signal, timeoutMs: endpoint.timeoutMs, priority: AI_MODEL_PRIORITY.interactive }, async active => {
-        const response = await request(url, {
+        const response = await sendInference(request, url, { kind: 'image' }, {
           method: 'POST', headers, signal: active, redirect: 'error',
-          body: JSON.stringify({ model: endpoint.model.name, prompt, size: '1024x1024', quality: endpoint.model.quality ?? 'auto', n: 1, output_format: 'png', response_format: 'b64_json' }),
+          body: { model: endpoint.model.name, prompt, size: '1024x1024', quality: endpoint.model.quality ?? 'auto', n: 1, output_format: 'png', response_format: 'b64_json' },
         });
         if (!response.ok) throw new Error(`Image generation failed (${response.status})`);
         const result: unknown = await response.json();
@@ -40,9 +41,9 @@ export function createBot2Media(settings: Pick<PostgresSettingsStore, 'resolveMe
       headers.set('Content-Type', 'application/json');
       headers.set('Accept', 'audio/mpeg');
       return endpoint.requestQueue.run({ signal, timeoutMs: endpoint.timeoutMs, priority: AI_MODEL_PRIORITY.interactive }, async active => {
-        const response = await request(url, {
+        const response = await sendInference(request, url, { kind: 'speech' }, {
           method: 'POST', headers, signal: active, redirect: 'error',
-          body: JSON.stringify({ model: endpoint.model.name, voice: endpoint.model.voice || DEFAULT_TTS_VOICE, input: text, response_format: 'mp3' }),
+          body: { model: endpoint.model.name, voice: endpoint.model.voice || DEFAULT_TTS_VOICE, input: text, response_format: 'mp3' },
         });
         if (!response.ok || !response.body || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'audio/mpeg') {
           await response.body?.cancel();

@@ -4,6 +4,8 @@ import { activeSession } from '../auth/scope';
 import AccountTab from './settings/AccountTab';
 import McpTab from './settings/mcp/McpTab';
 import { mcpText, RSC as Mcp } from './settings/mcp/resource';
+import PolicyTab from './settings/policy/PolicyTab';
+import { policyText } from './settings/policy/resource';
 import AIServersTab from './settings/AIServersTab';
 import { useMemo } from 'react';
 import { entryRead } from './settings/entryReads';
@@ -22,6 +24,7 @@ export default function SettingsPage() {
   }}
     accountSettings={{ email: activeSession().email, label: accountText(language, RSC.ACCOUNT_SETTINGS_TAB), content: <AccountTab /> }}
     aiSettings={<AIServersTab serversOnEntry={reads.servers.take} defaultsOnEntry={reads.defaults.take} />}
+    policySettings={{ label: policyText(language, 'tab'), content: <PolicyTab /> }}
     mcpSettings={{ label: mcpText(language, Mcp.SETTINGS_MCP_TAB_TEXT), content: <McpTab onEntry={reads.mcp.take} /> }}
     educationSettings={<StudyEducationSettings />} />;
 }

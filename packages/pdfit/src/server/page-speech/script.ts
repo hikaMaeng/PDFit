@@ -44,7 +44,7 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
           const answer = await streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
             model: model.model, messages: pageSpeechMessages(candidates), temperature: 0, reasoning_effort: 'low', ...chatPreferences(model.preferences),
           }, {
-            signal: abort.signal, request: options.request, headers: model.headers, timeoutMs: model.timeoutMs,
+            context: { kind: 'selection' }, signal: abort.signal, request: options.request, headers: model.headers, timeoutMs: model.timeoutMs,
             requestQueue: model.requestQueue, concurrency: model.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground,
           });
           selected = readPageSpeechSelection(answer, candidates);

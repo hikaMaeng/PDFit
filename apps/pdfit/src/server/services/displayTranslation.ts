@@ -39,7 +39,7 @@ export async function translateDisplayTexts(
       { role: 'user', content: JSON.stringify(texts) },
     ],
   }, {
-    headers: server.headers,
+    context: { kind: 'translation', language }, headers: server.headers,
     request,
     requestQueue: server.requestQueue, timeoutMs: server.timeoutMs,
     priority: AI_MODEL_PRIORITY.background, onProgress,

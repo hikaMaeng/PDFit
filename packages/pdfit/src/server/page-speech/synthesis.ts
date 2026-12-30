@@ -1,3 +1,4 @@
+import { sendInference } from '../services/inferencePolicy.js';
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AI_MODEL_PRIORITY, AiModelQueue } from '../services/aiModelQueue.js';
@@ -72,15 +73,15 @@ export async function streamPageSpeech(
     const firstAudio = qwenOpeningPriority && segment.index === firstMissing;
     const priority = segment.audio ? AI_MODEL_PRIORITY.interactive : AI_MODEL_PRIORITY.background;
     await queue.run({ signal, timeoutMs: speech.timeoutMs, priority }, async (admittedSignal) => {
-      const response = request(url.toString(), {
+      const response = sendInference(request, url.toString(), { kind: 'speech' }, {
         method: 'POST', headers, signal: admittedSignal,
-        body: JSON.stringify({
+        body: {
           model: speech.model,
           voice: speech.voice,
           input: segment.input,
           response_format: 'mp3',
           ...(firstAudio ? { priority: 'first_audio' } : {}),
-        }),
+        },
       });
       progress?.({ type: 'progress', index: segment.index, state: 'requested' });
       const audio = await response;

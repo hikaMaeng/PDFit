@@ -10,7 +10,6 @@ import { draftLesson, guidesFor, passages } from './lesson.js';
 import { chooseKinds } from './selection.js';
 import { quizDraft, quizPrompt, quizReview, reviewedQuiz } from './quiz.js';
 import { quizPlan } from './quizPlan.js';
-import { bookBotKoreanLogitBias } from '../koreanLogitBias.js';
 import type { OcrService } from '../../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../../pdf-page-edit/coordinator.js';
 import type { BookBotModelConfig, BookBotStore, RoboQuizTrial } from '../types.js';
@@ -69,19 +68,17 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
   ])).digest('hex');
   if (guard && !guard.manual && guard.failed.has(key)) return null;
   const generate = async () => {
-    const logitBias = await bookBotKoreanLogitBias(model.model, language);
     const relay = roboRelay(model);
     const sources = passages(text, language);
     const complete = (task: string, data: object, temperature: number) => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
       model: model.model, ...chatPreferences(model.preferences), temperature: model.preferences?.temperature ?? temperature,
-      ...(logitBias && { logit_bias: logitBias }),
       // Keep the draft and review responsive on the local reader model.
       ...(/^(?:qwen\/)?qwen(?:4|36)-35b(?:-a3b)?$/i.test(model.model) ? { reasoning_effort: 'none' } : {}),
       messages: roboMessages(task, {
         language, ...data, ...('current' in data && data.current === text && { current: sources }),
       }),
     }, {
-      ...relay, request, signal, priority: AI_MODEL_PRIORITY.background, requestQueue: model.requestQueue,
+      ...relay, context: { kind: 'robo', language }, request, signal, priority: AI_MODEL_PRIORITY.background, requestQueue: model.requestQueue,
       concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
     });
     const kinds = await chooseKinds(input, text, recent, trials, plan.retry, complete, signal);

@@ -44,7 +44,7 @@ If cast is supplied, also include "speakers":{"c1":0.22} with each confidently r
 Return only JSON {"action":"visible|missing","prop":"visible|missing|not_required","observation":"one sentence describing what you actually see","correction":"one concrete English instruction to restore the absent action or object, or empty if both checks pass"}.` },
         { role: 'user', content: [{ type: 'text', text: JSON.stringify(context) },
           { type: 'image_url', image_url: { url: `data:image/png;base64,${preview.toString('base64')}` } }] }],
-    }, { request, signal, headers: vision.headers, timeoutMs: vision.timeoutMs,
+    }, { context: { kind: 'vision' }, request, signal, headers: vision.headers, timeoutMs: vision.timeoutMs,
       requestQueue: vision.requestQueue, concurrency: vision.ocrConcurrency, priority: AI_MODEL_PRIORITY.interactive });
     try {
       return parseArtVerdict(content, castIds);

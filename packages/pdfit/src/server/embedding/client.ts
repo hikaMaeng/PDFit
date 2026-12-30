@@ -1,3 +1,4 @@
+import { sendInference } from '../services/inferencePolicy.js';
 import { AI_MODEL_PRIORITY, AiModelQueue } from '../services/aiModelQueue.js';
 import type { EmbeddingModel } from '../../common/protocol/embedding-search/index.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
@@ -43,8 +44,8 @@ export class EmbeddingClient {
 
   embed(endpoint: EmbeddingEndpoint, input: string[], background = false, signal?: AbortSignal,
     onProgress?: (phase: AiModelProgress) => void): Promise<number[][]> {
-    const body = JSON.stringify({ model: endpoint.model.name, input });
-    if (!input.length || input.length > embeddingBatchWidth(endpoint.model) || Buffer.byteLength(body) > EMBEDDING_REQUEST_BYTES) {
+    const body = { model: endpoint.model.name, input: [...input] };
+    if (!input.length || input.length > embeddingBatchWidth(endpoint.model) || Buffer.byteLength(JSON.stringify(body)) > EMBEDDING_REQUEST_BYTES) {
       return Promise.reject(new EmbeddingUpstreamError(400));
     }
     const queue = endpoint.requestQueue ?? this.defaultQueue;
@@ -55,7 +56,7 @@ export class EmbeddingClient {
     }, (activeSignal) => this.send(endpoint, input.length, body, activeSignal));
   }
 
-  private async send(endpoint: EmbeddingEndpoint, count: number, body: string, signal: AbortSignal): Promise<number[][]> {
+  private async send(endpoint: EmbeddingEndpoint, count: number, body: object, signal: AbortSignal): Promise<number[][]> {
     signal.throwIfAborted();
     const url = new URL(endpoint.baseUrl);
     if (!['http:', 'https:'].includes(url.protocol)) throw new EmbeddingUpstreamError(400);
@@ -63,7 +64,7 @@ export class EmbeddingClient {
     url.pathname = pathname.endsWith('/embeddings') ? pathname : `${pathname || '/v1'}/embeddings`;
     const headers = new Headers(endpoint.headers);
     headers.set('Content-Type', 'application/json');
-    const response = await this.request(url, { method: 'POST', headers, body, signal });
+    const response = await sendInference(this.request, url, { kind: 'embedding' }, { method: 'POST', headers, body, signal });
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => undefined);
       const after = response.headers.get('retry-after');

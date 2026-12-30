@@ -1,9 +1,8 @@
-import { createRequire } from 'node:module';
+import { sendInference, type ChatContext } from './inferencePolicy.js';
 import { readServerSentData } from '../../common/protocol/server-sent-data.js';
 import { aiModelTimeoutMs } from '../../common/protocol/ai-model/index.js';
 import { AiModelQueue, type AiModelQueueOptions } from './aiModelQueue.js';
 import { AiModelRequestError, modelHttpFailure, modelStreamFailure, modelTransportFailure, safeModelBackend } from './aiModelFailure.js';
-import type OutputTokenParameterPolicy from './llm-output-token-parameters.json';
 
 export { AiModelRequestError } from './aiModelFailure.js';
 
@@ -12,28 +11,6 @@ export { AI_MODEL_PRIORITY } from './aiModelQueue.js';
 // A PDF edit can include a million characters, each escaped as six JSON characters.
 const MAX_TOOL_CALL_LENGTH = 6 * 1024 * 1024;
 const MAX_TOOL_CALLS = 16;
-const outputTokenPolicy = createRequire(import.meta.url)('./llm-output-token-parameters.json') as typeof OutputTokenParameterPolicy;
-const outputTokenKeys = new Set(outputTokenPolicy.names.map((key) => key.replaceAll('_', '')));
-const exactOutputTokenKeys = new Set(outputTokenPolicy.exactNames);
-const providerOptions = new Set([
-  'options', 'parameters', 'config', 'generationConfig', 'generation_config', 'inferenceConfig', 'inference_config',
-  'textGenerationConfig', 'text_generation_config', 'extraBody', 'extra_body',
-  'reasoning', 'thinking', 'thinkingConfig', 'thinking_config',
-]);
-
-function completionBody(payload: object): string {
-  const body = { ...payload, stream: true };
-  const settings = new WeakSet<object>([body]);
-  return JSON.stringify(body, function (key, value: unknown) {
-    if (!settings.has(this)) return value;
-    if (exactOutputTokenKeys.has(key) || outputTokenKeys.has(key.replaceAll('_', '').toLowerCase())) {
-      throw new AiModelRequestError('request-invalid', `LLM requests may not set ${key}.`, { code: 'OUTPUT_TOKEN_PARAMETER' });
-    }
-    if (providerOptions.has(key) && value && typeof value === 'object') settings.add(value);
-    return value;
-  });
-}
-
 export type AiChatToolCall = {
   id: string;
   type: 'function';
@@ -57,6 +34,7 @@ export function aiModelQueueKey(endpoint: string): string {
 }
 
 type ModelOptions = AiModelQueueOptions & {
+  context: ChatContext;
   headers?: Record<string, string>;
   allowEmptyContent?: boolean;
   concurrency?: number;
@@ -111,7 +89,7 @@ function queueCompletion<T>(endpoint: string, options: ModelOptions,
 }
 
 async function readAiCompletion(endpoint: string, payload: object, {
-  headers: configuredHeaders, signal, request = fetch, allowEmptyContent, onTotalTokens, onTokenUsage, onDelta, onHttpStatus, onRelaySession, onReasoning, onReasoningDelta, onToolCallDelta,
+  context, headers: configuredHeaders, signal, request = fetch, allowEmptyContent, onTotalTokens, onTokenUsage, onDelta, onHttpStatus, onRelaySession, onReasoning, onReasoningDelta, onToolCallDelta,
 }: ModelOptions & { signal: AbortSignal }, allowToolCalls: boolean): Promise<AiChatCompletion> {
   let content = '';
   let sawReasoning = false;
@@ -174,9 +152,9 @@ async function readAiCompletion(endpoint: string, payload: object, {
   let backend: string | undefined;
   let httpStatus: number | undefined;
   try {
-    const response = await request(endpoint, {
+    const response = await sendInference(request, endpoint, context, {
       method: 'POST', headers: { ...headers, Accept: 'text/event-stream, application/json', 'Content-Type': 'application/json' },
-      body: completionBody(payload), signal,
+      body: { ...payload, stream: true }, signal,
     });
     backend = safeModelBackend(response.headers.get('x-apibond-backend'));
     httpStatus = response.status;

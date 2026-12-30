@@ -30,7 +30,7 @@ export interface Bot2RouterOptions {
     sourceRevision?: string) => Promise<{ pages: Array<{ text: string } | null>; sourceRevision: string }>;
   pool: Pool;
   viewerSignal?: (request: import('express').Request) => AbortSignal | undefined;
-  complete: (messages: Bot2ModelMessage[], tools: Bot2ModelTool[], signal: AbortSignal, progress?: (activity: Bot2Activity['phase']) => void, routing?: Bot2ModelRouting, stream?: (delta: string) => void, sessionId?: string) => Promise<Bot2Completion>;
+  complete: (messages: Bot2ModelMessage[], tools: Bot2ModelTool[], signal: AbortSignal, progress?: (activity: Bot2Activity['phase']) => void, routing?: Bot2ModelRouting, stream?: (delta: string) => void, sessionId?: string, question?: string) => Promise<Bot2Completion>;
   generateImage?: (prompt: string, signal: AbortSignal) => Promise<Bot2Media>;
   synthesizeAudio?: (text: string, signal: AbortSignal) => Promise<Bot2Media>;
   searchBook?: (book: NonNullable<Bot2Context['book']>, query: string, signal: AbortSignal) => Promise<unknown>;

@@ -1,3 +1,4 @@
+import { chatCompletionsUrl, sendInference } from '@pdfit/pdfit/server';
 // Runs the built librarian prompt and tools against a real model with a simulated shelf. Fixture data is synthetic.
 // Not part of the test run: it needs a model server and takes minutes.
 //   npm run build:pdfit
@@ -7,7 +8,7 @@ const here = new URL('./', import.meta.url);
 const { librarianTools, invokeLibrarianTool, modelData } = await import(new URL('../dist/server/tools.js', here));
 const source = fs.readFileSync(new URL('../dist/server/index.js', here), 'utf8');
 const system = /const system = `([\s\S]*?)`;/.exec(source)[1].replace(/\\`/g, '`');
-const url = process.env.LLM_URL.replace(/\/$/, '') + '/chat/completions';
+const url = chatCompletionsUrl(process.env.LLM_URL);
 const headers = { ...JSON.parse(process.env.LLM_HEADERS || '{}'), 'Content-Type': 'application/json' };
 const context = { surface: 'library', tabId: 't', location: '/' };
 const done = data => ({ status: 'done', data });
@@ -83,8 +84,8 @@ const TASKS = [
 
 async function complete(messages, tools = []) {
   const started = Date.now();
-  const res = await fetch(url, { method: 'POST', headers, signal: AbortSignal.timeout(600000),
-    body: JSON.stringify({ model: process.env.LLM_MODEL, messages, ...(tools.length && { tools, tool_choice: 'auto' }), temperature: 0.2, stream: true, stream_options: { include_usage: true } }) });
+  const res = await sendInference(fetch, url, { kind: 'chat', language: 'ko' }, { method: 'POST', headers, signal: AbortSignal.timeout(600000),
+    body: { model: process.env.LLM_MODEL, messages, ...(tools.length && { tools, tool_choice: 'auto' }), temperature: 0.2, stream: true, stream_options: { include_usage: true } } });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   let buffer = '', content = '', first, usage; const calls = [];
   const decoder = new TextDecoder();

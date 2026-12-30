@@ -1,7 +1,8 @@
+import { sendInference } from '@pdfit/pdfit/server';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
-import { aiModelTimeoutMs, chatPreferences, type ChatSettings } from '@pdfit/pdfit/common/protocol/ai-model';
+import { validTokenBias, aiModelTimeoutMs, chatPreferences, type ChatSettings } from '@pdfit/pdfit/common/protocol/ai-model';
 import { AI_MODEL_PRIORITY, AiModelQueue, chatCompletionsUrl, type ComicAiTextSelection } from '@pdfit/pdfit/server';
 import type { PostgresSettingsStore } from './settingsStore.js';
 
@@ -13,12 +14,6 @@ type TextInput = {
   logit_bias?: unknown;
   chat_template_kwargs?: unknown;
 };
-
-function validLogitBias(value: unknown): boolean {
-  return value === undefined || Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
-    Object.entries(value).every(([id, bias]) => /^(0|[1-9][0-9]{0,9})$/.test(id) &&
-      typeof bias === 'number' && Number.isFinite(bias) && bias >= -100 && bias <= 100));
-}
 
 function positiveSafeInteger(value: unknown): boolean {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -89,7 +84,7 @@ export function createComicAiText(settings: Settings, request: typeof fetch,
         !Array.isArray(input?.messages) || input.messages.length !== 2 ||
         input.messages[0]?.role !== 'system' || input.messages[1]?.role !== 'user' ||
         input.messages.some((message: { content?: unknown }) => typeof message.content !== 'string') ||
-        !validLogitBias(input.logit_bias)) {
+        (input.logit_bias !== undefined && !validTokenBias(input.logit_bias))) {
       res.sendStatus(400);
       return;
     }
@@ -106,11 +101,16 @@ export function createComicAiText(settings: Settings, request: typeof fetch,
       const { timeoutMinutes } = await settings.defaultModels();
       await queue.run({ signal: abort.signal, priority: AI_MODEL_PRIORITY.interactive,
         timeoutMs: aiModelTimeoutMs(timeoutMinutes.llm) }, async (signal) => {
-        const response = await request(chatCompletionsUrl(server.url), {
+        let language: string | undefined;
+        try {
+          const data = JSON.parse(input.messages[1].content);
+          if (typeof data?.language === 'string') language = data.language;
+        } catch { /* Plain text carries no target language. */ }
+        const response = await sendInference(request, chatCompletionsUrl(server.url), { kind: 'comic', language }, {
           method: 'POST',
           headers: { ...server.headers, 'Content-Type': 'application/json', Accept: 'application/json' },
           // ComicAI submits two text messages. Authentication and destination come from PDFit settings.
-          body: JSON.stringify(comicAiChatBody(model.name, input, model)),
+          body: comicAiChatBody(model.name, input, model),
           signal, redirect: 'error',
         });
         res.status(response.status).type('application/json');

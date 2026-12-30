@@ -354,7 +354,7 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
           await saveOrStop(run, 'processing');
           delete worker.partial;
           const completion = await options.complete(messages, tools, signal, next => activity(next), state.modelRouting,
-            delta => { worker.partial = (worker.partial ?? '') + delta; }, 'librarian-' + run.sessionId);
+            delta => { worker.partial = (worker.partial ?? '') + delta; }, 'librarian-' + run.sessionId, state.turn.question);
           signal.throwIfAborted();
           state.lastModelInput = { toolset, messages: fingerprints };
           state.modelRouting = completion.routing;

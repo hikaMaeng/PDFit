@@ -1,3 +1,4 @@
+import { sendInference } from '../services/inferencePolicy.js';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import sharp from 'sharp';
@@ -49,7 +50,7 @@ export async function requestComicJson<T>(request: typeof fetch, endpoint: BookB
         ...(jsonGrammar ? { response_format: { type: 'json_schema', json_schema: {
           name: 'comic_object', schema: { type: 'object', additionalProperties: true },
         } } } : {}),
-      }, { headers: endpoint.headers, timeoutMs: endpoint.timeoutMs, requestQueue: endpoint.requestQueue, concurrency: endpoint.ocrConcurrency,
+      }, { context: { kind: 'comic', language: 'language' in input && typeof input.language === 'string' ? input.language : undefined }, headers: endpoint.headers, timeoutMs: endpoint.timeoutMs, requestQueue: endpoint.requestQueue, concurrency: endpoint.ocrConcurrency,
         priority: AI_MODEL_PRIORITY.interactive, request });
       // Some editors append their notes after a correctly fenced JSON object.
       const trimmed = content.trim();
@@ -93,7 +94,7 @@ If a listed action fits the principal gesture, optionally set pose to {"actor":"
 Direct the page rhythm. Set frame to wide for an establishing view, an important demonstration, or a reveal. Use two consecutive beat frames for a brief action and its reaction. Let a clear visual carry a silent beat with dialogue: []. Avoid rows of identical talking heads. Match character speech to the supplied persona and what the speaker wants right now.
 Return only valid JSON {"title":"...","panels":[{"page":${section.first},"frame":"wide","scene":"English description of a visible action with its setting, body language, camera, and a clear point of contact with the teaching prop","cast":["c1"],"lesson":"teaching point grounded in the cited PDF page","figureLabels":[],"dialogue":[{"speaker":"c1","text":"line"}]}]}.
 Every page must occur in the provided source pages. List up to 5 distinct character IDs in each cast. Use 0–4 short dialogue lines per panel. A speaker must appear in that panel's cast or be narrator. Use ${language} for title, lesson and dialogue. The image itself will be wordless.`,
-  { ...stages, panelBeats: beats, section: section.title, pages, characters, background: settings.background, poses: poseChoices(poses) }, (json) => {
+  { ...stages, language, panelBeats: beats, section: section.title, pages, characters, background: settings.background, poses: poseChoices(poses) }, (json) => {
     const proposal = json as { panels?: Record<string, unknown>[] } | null;
     if (beats && (!Array.isArray(proposal?.panels) || proposal.panels.length !== beats.length)) throw new ComicFailure('script');
     const script = beats ? { ...proposal, panels: proposal!.panels!.map((panel, index) => {
@@ -115,7 +116,7 @@ Every page must occur in the provided source pages. List up to 5 distinct charac
   });
   if (stages.stage !== 'storyboard') return draft;
   return copyeditAutomaticStoryboard(draft, pages, language, (instruction, input, validate) =>
-    requestComicJson(request, endpoint, instruction, input, validate));
+    requestComicJson(request, endpoint, instruction, { ...input, language }, validate));
 }
 
 const MAX_IMAGE_JSON = 16 * 1024 * 1024;
@@ -170,7 +171,7 @@ export async function generateComicImage(request: typeof fetch, endpoint: ComicI
     storyboard.background?.trim() ? `Use the configured story world to ground this scene in one fitting location. Include its floor or work surface, light and a recognizable landmark. World and locations: ${storyboard.background.trim()}` : '',
   ].filter(Boolean).join(' ');
   const size = panel.frame === 'wide' && (endpoint.apibond || edit) ? '1536x1024' : '1024x1024';
-  let body: BodyInit;
+  let body: object;
   if (edit) {
     const form = new FormData();
     form.set('model', endpoint.editModel!);
@@ -183,15 +184,15 @@ export async function generateComicImage(request: typeof fetch, endpoint: ComicI
     headers.set('Content-Type', encoded.headers.get('Content-Type')!);
     body = await encoded.arrayBuffer();
   } else {
-    body = JSON.stringify({
+    body = {
       model: endpoint.model, size, n: 1, response_format: 'b64_json', prompt,
       ...(endpoint.apibond ? { steps: 24, guidance: 4.5, seed, output_format: 'png',
         negative_prompt: 'comic strip, split screen, collage, panel borders, gutters, speech balloons, captions, typography, glyphs, handwriting, numbers, words, lettering, logos, watermark, extra people, swapped costumes, duplicate faces' } : {}),
-    });
+    };
   }
   try {
     for (let attempt = 0; ; attempt += 1) {
-      const response = await request(url.toString(), { method: 'POST', headers, body, signal, redirect: 'error' });
+      const response = await sendInference(request, url.toString(), { kind: 'image' }, { method: 'POST', headers, body, signal, redirect: 'error' });
       if (!response.ok) {
         // Retry only explicit pre-generation capacity/loading responses.
         const status = response.status;

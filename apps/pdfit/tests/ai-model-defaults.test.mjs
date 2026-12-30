@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import pg from 'pg';
 import { EmbeddingStore } from '@pdfit/pdfit/server';
-import { chatPreferences, isAiMediaModel } from '@pdfit/pdfit/common/protocol/ai-model';
+import { defaultInferencePolicy, chatPreferences, isAiMediaModel } from '@pdfit/pdfit/common/protocol/ai-model';
 import { isLanguageModel, parseDefaultAiModelUpdate, parseDefaultAiModels } from '@pdfit/pdfit/common/protocol/embedding-search';
 import { PostgresSettingsStore } from '../dist/server/services/settingsStore.js';
 
@@ -202,4 +202,26 @@ test('media defaults survive upgrade, switch across servers, and prevent deletin
   for (const role of ['ocr', 'tts', 'image']) assert.equal(await settings.resolveMedia(role), null);
   assert.equal(await settings.deleteAiServer(next), true);
   assert.equal((await settings.listAiServers())[0].id, old);
+});
+
+test('inference settings survive a new store and remember only the previous prompt digest', { skip: !database }, async t => {
+  const schema = 'policy_' + randomUUID().replaceAll('-', '');
+  const admin = new pg.Pool({ connectionString: database });
+  const pool = new pg.Pool({ connectionString: database, options: `-c search_path=${schema},public` });
+  t.after(async () => {
+    await pool.end();
+    await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await admin.end();
+  });
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const store = new PostgresSettingsStore(pool);
+  await store.ensureSchema();
+  assert.deepEqual(await store.inferencePolicy(), defaultInferencePolicy);
+  await store.saveInferencePolicy({ ...defaultInferencePolicy, systemPrompt: 'old prompt' });
+  const next = { ...defaultInferencePolicy, systemPrompt: 'new prompt', hanBias: -50, modelBias: { m: { '42': -9 } } };
+  await store.saveInferencePolicy(next);
+  const { previousPrompts, ...policy } = await new PostgresSettingsStore(pool).inferencePolicy();
+  assert.deepEqual(policy, next);
+  assert.equal(previousPrompts.length, 1);
+  assert.match(previousPrompts[0], /^[0-9a-f]{64}$/);
 });
