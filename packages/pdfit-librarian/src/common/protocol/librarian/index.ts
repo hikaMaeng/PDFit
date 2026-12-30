@@ -20,7 +20,7 @@ export type LibrarianStepLog = { id: string; action: string; label: string; stat
 export type LibrarianModelRound = { number: number; elapsedMs: number; queueMs?: number; firstTokenMs?: number;
   promptTokens?: number; cachedTokens?: number; completionTokens?: number; backend?: string; model?: string;
   toolset?: string; affinity?: boolean; inputCharacters: number; sharedPrefixCharacters?: number; toolCalls: number };
-export type LibrarianActivity = { phase: 'queued' | 'generating' | 'tool' | 'browser' | 'waiting_job'; startedAt: number; label?: string; elapsedMs?: number; prefill?: 'waiting' | number };
+export type LibrarianActivity = { phase: 'compacting' | 'queued' | 'generating' | 'tool' | 'browser' | 'waiting_job'; startedAt: number; label?: string; elapsedMs?: number; prefill?: 'waiting' | number };
 export type LibrarianTurn = {
   id: string;
   question: string;
@@ -30,6 +30,7 @@ export type LibrarianTurn = {
   status: 'running' | 'complete' | 'failed' | 'cancelled' | 'incomplete';
   steps: LibrarianStepLog[];
   artifacts: LibrarianArtifact[];
+  contextUsage?: { used: number; limit: number; estimated: boolean; compactions: number; failed?: boolean };
   rounds?: LibrarianModelRound[];
   activity?: LibrarianActivity;
 };
@@ -100,8 +101,12 @@ export function parseLibrarianSession(value: unknown): LibrarianSession | null {
         !Array.isArray(turn.steps) || !Array.isArray(turn.artifacts)) return null;
     if (turn.images !== undefined && (!Array.isArray(turn.images) || turn.images.length > 3 ||
         turn.images.some(image => !isRecord(image) || !isLibrarianId(image.id) || !text(image.name, 200)))) return null;
+    const usage = turn.contextUsage;
+    if (usage !== undefined && (!isRecord(usage) || !nonnegative(usage.used) || !positive(usage.limit) ||
+        !nonnegative(usage.compactions) || typeof usage.estimated !== 'boolean' ||
+        usage.failed !== undefined && typeof usage.failed !== 'boolean')) return null;
     if (turn.uploads !== undefined && !validUploads(turn.uploads)) return null;
-    if (turn.activity !== undefined && (!isRecord(turn.activity) || !['queued', 'generating', 'tool', 'browser', 'waiting_job'].includes(String(turn.activity.phase)) ||
+    if (turn.activity !== undefined && (!isRecord(turn.activity) || !['compacting', 'queued', 'generating', 'tool', 'browser', 'waiting_job'].includes(String(turn.activity.phase)) ||
         !nonnegative(turn.activity.startedAt) ||
         turn.activity.elapsedMs !== undefined && !nonnegative(turn.activity.elapsedMs) ||
         turn.activity.prefill !== undefined && (turn.activity.phase !== 'generating' ||

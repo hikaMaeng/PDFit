@@ -135,6 +135,9 @@ export function Bot2Assistant({ ask, Preview, Markdown, host, surface, launcher,
   const acceptHistory = useCallback((value: unknown) => {
     const list = isRecord(value) ? value.sessions : value;
     if (!Array.isArray(list) || !list.every(sessionSummary)) throw new Error('Invalid Bot2 session history.');
+    if (isRecord(value) && typeof value.contextLimit === 'number' && Number.isSafeInteger(value.contextLimit) && value.contextLimit > 0) {
+      model.contextLimit.set(value.contextLimit);
+    }
     model.acceptHistory(list);
   }, [model]);
 
@@ -257,7 +260,7 @@ export function Bot2Assistant({ ask, Preview, Markdown, host, surface, launcher,
         if (!command) {
           const turn = step.session.turns.find(item => item.id === id);
           if (!turn || turn.status !== 'running') break;
-          model.working.set(turn.activity?.label ?? (turn.activity?.phase === 'queued' ? t.queued : turn.activity?.phase === 'generating' ? t.generating(turn.activity.prefill) : turn.steps.find(item => item.status === 'running')?.label ?? t.working));
+          model.working.set(turn.activity?.label ?? (turn.activity?.phase === 'compacting' ? t.compacting : turn.activity?.phase === 'queued' ? t.queued : turn.activity?.phase === 'generating' ? t.generating(turn.activity.prefill) : turn.steps.find(item => item.status === 'running')?.label ?? t.working));
           // 204 means the server cursor is unchanged. Keep polling for work
           // without replaying the last response or touching any UI subscription.
           while (!controller.signal.aborted) {
@@ -349,7 +352,7 @@ export function Bot2Assistant({ ask, Preview, Markdown, host, surface, launcher,
   const submit = async (prompt?: string) => {
     const text = (prompt ?? model.question.value).trim();
     const images = model.images.value;
-    const pdfs = model.pdfs.value;
+    const pdfs = surface === 'viewer' ? [] : model.pdfs.value;
     if ((!text && !images.length) || busy || loading || model.readingFiles.value || active.current || runningId) return;
     setBusy(true); setError(''); setPendingQuestion(text || t.imageAttachment); model.working.set(t.reading);
     const controller = new AbortController();

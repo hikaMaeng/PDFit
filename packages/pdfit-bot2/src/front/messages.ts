@@ -2,6 +2,12 @@ import type { Bot2Turn } from '../common/protocol/bot2/index.js';
 import { actionFor } from '../common/actions.js';
 
 const ko = {
+  compacting: '대화 요약 중',
+  context: '컨텍스트 길이', compactAt: '80%에 도달하면 대화를 요약합니다', estimated: '추정',
+  compactFailed: '요약 실패 · 다음 요청에서 재시도합니다',
+  contextPercent: (n: number) => `${n}% 사용 (${100 - n}% 남음)`,
+  contextCount: (used: string, limit: string) => `${used} / ${limit} 토큰`,
+  compactCount: (n: number) => `대화 요약 ${n}회`,
   copyQuestion: '질문 복사', copyAnswer: '답변 복사', copied: '복사했습니다', copyFailed: '클립보드에 복사하지 못했습니다',
   interruption: {
     worker_expired: '서버가 90초 동안 작업 상태를 갱신하지 않아 처리를 종료했습니다.',
@@ -41,6 +47,12 @@ const ko = {
 export type BotText = typeof ko;
 
 const en: BotText = {
+  compacting: 'Compacting conversation',
+  context: 'Context window', compactAt: 'Auto-compact at 80%', estimated: 'Estimated',
+  compactFailed: 'Compaction failed · Retrying on the next request',
+  contextPercent: (n: number) => `${n}% used (${100 - n}% left)`,
+  contextCount: (used: string, limit: string) => `${used} / ${limit} tokens`,
+  compactCount: (n: number) => `Compactions: ${n}`,
   copyQuestion: 'Copy question', copyAnswer: 'Copy answer', copied: 'Copied', copyFailed: 'Could not copy to the clipboard',
   interruption: {
     worker_expired: 'The server stopped processing after 90 seconds without a progress update.',

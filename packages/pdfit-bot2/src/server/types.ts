@@ -37,6 +37,9 @@ export interface Bot2RouterOptions {
   searchLibrary?: (query: string, signal: AbortSignal) => Promise<unknown>;
   searchWeb?: (query: string, signal: AbortSignal) => Promise<unknown>;
   resolveExternalTools?: () => Promise<{ tools: Bot2ModelTool[]; invoke: (name: string, args: Record<string, unknown>) => Promise<unknown> } | undefined>;
+  manageContext?: (state: RunState, tools: Bot2ModelTool[], limit: number, signal: AbortSignal,
+    phase: 'input' | 'tools' | 'answer' | 'direct', metrics: Bot2Completion['metrics'], screen: string,
+    onCompact: () => void) => Promise<(messages: Bot2ModelMessage[]) => number>;
   contextTokens?: () => Promise<number | undefined>;
 }
 
@@ -58,6 +61,8 @@ export type RunState = {
   deferredOutline?: { toolCallId: string; stepId: string; jobId: string; args: Record<string, unknown>; nextCheckAt: number; mode: 'status' | 'align'; previousResult: unknown };
   modelRounds: number;
   historyCount: number;
+  previousUsage?: { count: number; used: number };
+  calibration?: { key: string; estimate: number; measured: number };
   parentTurn?: string;
   screenHash?: string;
   /** Digest of the immutable part of messages, persisted before each model request. */

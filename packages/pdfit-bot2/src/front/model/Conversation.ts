@@ -44,6 +44,8 @@ export class TranscriptModel {
 type Selection = { transcript: TranscriptModel; id: string; title: string; runningId?: string; rewrite?: string };
 
 export class Conversation {
+  readonly contextLimit = new SliceModel<number | undefined>(undefined);
+  readonly usage = new SliceModel<Bot2Turn['contextUsage']>(undefined);
   readonly history = new SliceModel<readonly Bot2SessionSummary[]>([]);
   readonly selection = new SliceModel<Selection | null>(null);
   readonly activity = new SliceModel<(Bot2Activity & { localStart: number }) | undefined>(undefined);
@@ -72,6 +74,7 @@ export class Conversation {
   accept(session: Bot2Session | null) {
     if (!session) {
       this.activity.set(undefined);
+      this.usage.set(undefined);
       this.selection.set(null);
       return;
     }
@@ -80,6 +83,11 @@ export class Conversation {
     transcript.accept(session.turns);
     const running = session.turns.find(turn => turn.status === 'running');
     const last = session.turns.at(-1);
+    const round = last?.rounds?.at(-1);
+    const limit = this.contextLimit.value;
+    update(this.usage, last?.contextUsage ?? (limit && round?.promptTokens ? {
+      used: round.promptTokens + (round.completionTokens ?? 0), limit, estimated: true, compactions: 0,
+    } : undefined));
     const activity = running?.activity;
     const previous = this.activity.value;
     if (activity) {

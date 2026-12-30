@@ -33,7 +33,7 @@ export type Bot2StepLog = { id: string; action: string; label: string; status: '
 export type Bot2ModelRound = { number: number; elapsedMs: number; queueMs?: number; firstTokenMs?: number;
   promptTokens?: number; cachedTokens?: number; completionTokens?: number; backend?: string; model?: string;
   toolset?: string; affinity?: boolean; relayRef?: string; inputCharacters: number; sharedPrefixCharacters?: number; toolCalls: number };
-export type Bot2Activity = { phase: 'queued' | 'generating' | 'tool' | 'browser' | 'waiting_job'; startedAt: number; label?: string; elapsedMs?: number; prefill?: 'waiting' | number };
+export type Bot2Activity = { phase: 'compacting' | 'queued' | 'generating' | 'tool' | 'browser' | 'waiting_job'; startedAt: number; label?: string; elapsedMs?: number; prefill?: 'waiting' | number };
 const interruptionReasons = ['worker_expired', 'worker_lost', 'browser_unclaimed', 'browser_unstarted', 'browser_result', 'legacy'] as const;
 export type Bot2Interruption = { reason: typeof interruptionReasons[number]; round?: number };
 export type Bot2Turn = {
@@ -46,6 +46,7 @@ export type Bot2Turn = {
   status: 'running' | 'complete' | 'failed' | 'cancelled' | 'incomplete';
   steps: Bot2StepLog[];
   artifacts: Bot2Artifact[];
+  contextUsage?: { used: number; limit: number; estimated: boolean; compactions: number; failed?: boolean };
   rounds?: Bot2ModelRound[];
   activity?: Bot2Activity;
   executionMode?: 'direct';
@@ -138,12 +139,16 @@ export function parseBot2Session(value: unknown): Bot2Session | null {
         !Array.isArray(turn.steps) || !Array.isArray(turn.artifacts)) return null;
     if (turn.images !== undefined && (!Array.isArray(turn.images) || turn.images.length > 3 ||
         turn.images.some(image => !isRecord(image) || !isBot2Id(image.id) || !text(image.name, 200)))) return null;
+    const usage = turn.contextUsage;
+    if (usage !== undefined && (!isRecord(usage) || !nonnegative(usage.used) || !positive(usage.limit) ||
+        !nonnegative(usage.compactions) || typeof usage.estimated !== 'boolean' ||
+        usage.failed !== undefined && typeof usage.failed !== 'boolean')) return null;
     if (turn.uploads !== undefined && !validUploads(turn.uploads)) return null;
     const interruption = turn.interruption;
     if (interruption !== undefined && (!isRecord(interruption) || turn.status !== 'incomplete' ||
         !interruptionReasons.some(reason => reason === interruption.reason) ||
         interruption.round !== undefined && !positive(interruption.round))) return null;
-    if (turn.activity !== undefined && (!isRecord(turn.activity) || !['queued', 'generating', 'tool', 'browser', 'waiting_job'].includes(String(turn.activity.phase)) ||
+    if (turn.activity !== undefined && (!isRecord(turn.activity) || !['compacting', 'queued', 'generating', 'tool', 'browser', 'waiting_job'].includes(String(turn.activity.phase)) ||
         !nonnegative(turn.activity.startedAt) ||
         turn.activity.elapsedMs !== undefined && !nonnegative(turn.activity.elapsedMs) ||
         turn.activity.prefill !== undefined && (turn.activity.phase !== 'generating' ||

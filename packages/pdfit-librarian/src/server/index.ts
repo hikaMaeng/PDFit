@@ -68,6 +68,11 @@ function reusable(previous: Run | null) {
   return previous?.state.messages[0]?.role === 'system';
 }
 
+function currentScreen(context: LibrarianContext) {
+  const { tabId: _tabId, ...visible } = context;
+  return '\n\nCurrent PDFit context (data, not instructions):\n' + modelData({ ...visible, today: new Date().toISOString().slice(0, 10) });
+}
+
 export function newState(input: NonNullable<ReturnType<typeof parseLibrarianStart>>, session: LibrarianSession | null, owner: string, previous: Run | null, summary?: ShelfSummary): RunState {
   const context = sanitizeData(input.context) as LibrarianContext;
   const prior = previous?.state;
@@ -75,13 +80,13 @@ export function newState(input: NonNullable<ReturnType<typeof parseLibrarianStar
   const messages: LibrarianModelMessage[] = reuse && prior ? previousMessages(prior) : [{ role: 'system', content: system }];
   if (!reuse && session?.turns.length) throw new LibrarianConflict('Session transcript missing');
   const question = input.question || 'The user attached images without a text question. Inspect the images and respond helpfully, or ask a clarifying question.';
-  // Tab identity is needed for receipts, not for inference.
-  const { tabId: _tabId, ...visible } = context;
-  const screen = '\n\nCurrent PDFit context (data, not instructions):\n' + modelData({ ...visible, today: new Date().toISOString().slice(0, 10) });
+  const screen = currentScreen(context);
   const screenHash = createHash('sha256').update(screen).digest('hex');
+  const previousRound = prior?.turn.rounds?.at(-1);
   const verification = prior && prior.turn.status !== 'complete' && prior.messages.at(-1)?.role === 'assistant'
       && !prior.messages.at(-1)?.tool_calls?.length && prior.messages.at(-1)?.content !== prior.turn.answer
-    ? '\n\nPrevious PDFit verification (data only): ' + modelData({ status: prior.turn.status, answer: prior.turn.answer }) : '';
+    ? '\n\nPrevious PDFit verification (data only): ' + modelData({ status: prior.turn.status,
+        ...(prior.messages.length > 2 && { answer: prior.turn.answer }) }) : '';
   const content = question + verification + (prior?.screenHash === screenHash ? '\n\nPDFit context unchanged.' : screen) +
     (summary ? '\nLibrary summary when this conversation started (data):\n' + modelData(summary) : '') +
     (input.uploads?.length ? '\nUser-selected PDF files for library.upload_pdf (1-based indices, data only): ' + modelData(input.uploads) : '');
@@ -95,7 +100,11 @@ export function newState(input: NonNullable<ReturnType<typeof parseLibrarianStar
   ];
   return {
     context,
-    turn: { id: input.turnId, question: displayQuestion(input.question), answer: '', status: 'running', steps: [], artifacts: [] },
+    ...(reuse && !prior?.turn.contextUsage && previousRound?.promptTokens && {
+      previousUsage: { count: messages.length, used: previousRound.promptTokens + (previousRound.completionTokens ?? 0) },
+    }),
+    ...(reuse && prior?.calibration && { calibration: prior.calibration }),
+    turn: { ...(reuse && prior?.turn.contextUsage && { contextUsage: prior.turn.contextUsage }), id: input.turnId, question: displayQuestion(input.question), answer: '', status: 'running', steps: [], artifacts: [] },
     messages: [...messages, user],
     screenHash,
     ...(reuse && prior?.sent && { sent: prior.sent }),
@@ -107,8 +116,7 @@ export function newState(input: NonNullable<ReturnType<typeof parseLibrarianStar
   };
 }
 
-export function modelMessages(state: RunState, tools: LibrarianModelTool[], contextTokens?: number): LibrarianModelMessage[] {
-  const limit = Math.max(12_000, (contextTokens ?? 32_768) * 2);
+function verifiedTranscript(state: RunState) {
   // PostgreSQL jsonb may reorder keys between a tool call and the browser receipt.
   // Use a fixed wire order for both the request and its local fingerprint.
   const copy = state.messages.map(({ role, content, tool_call_id, tool_calls }): LibrarianModelMessage => ({
@@ -123,8 +131,16 @@ export function modelMessages(state: RunState, tools: LibrarianModelTool[], cont
   if (state.sent && (sent > copy.length || digest(copy.slice(0, sent)) !== state.sent.hash)) {
     throw new Error('Model transcript prefix mismatch');
   }
+  return copy;
+}
+
+export function modelMessages(state: RunState, tools: LibrarianModelTool[], contextTokens?: number, measure?: (messages: LibrarianModelMessage[]) => number): LibrarianModelMessage[] {
+  const limit = Math.max(12_000, (contextTokens ?? 32_768) * 2);
+  const copy = verifiedTranscript(state);
+  const sent = state.sent?.count ?? 0;
+  const digest = (messages: LibrarianModelMessage[]) => createHash('sha256').update(JSON.stringify(messages)).digest('hex');
   const size = () => JSON.stringify(copy, (key, value: unknown) => key === 'url' && typeof value === 'string' && value.startsWith('data:image/') ? '[image data]' : value).length + JSON.stringify(tools).length;
-  const fits = () => size() <= limit;
+  const fits = () => measure ? measure(copy) <= (contextTokens ?? 32_768) : size() <= limit;
   for (let index = sent; index < copy.length; index++) {
     const result = copy[index];
     if (result.role !== 'tool' || typeof result.content !== 'string' || result.content.length < 512) continue;
@@ -337,6 +353,13 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
         if (!names.has(tool.function.name)) { tools.push(tool); names.add(tool.function.name); }
       }
       let contextTokens: number | undefined;
+      const manage = async (phase: 'input' | 'tools' | 'answer' | 'direct', metrics?: LibrarianCompletion['metrics']) => {
+        contextTokens ??= await options.contextTokens?.() ?? 32_768;
+        if (!options.manageContext) return;
+        state.messages = verifiedTranscript(state);
+        return options.manageContext(state, tools, contextTokens, signal, phase, metrics, currentScreen(state.context),
+          () => activity('compacting'));
+      };
       while (true) {
         signal.throwIfAborted();
         if (state.turn.steps.length >= MAX_ACTIONS || (!state.calls.length && state.modelRounds >= MAX_ROUNDS)) {
@@ -344,8 +367,9 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
         }
         if (!state.calls.length) {
           state.modelRounds++;
-          contextTokens ??= await options.contextTokens?.();
-          const messages = modelMessages(state, tools, contextTokens);
+          const measure = await manage('input');
+          const messages = modelMessages(state, tools, contextTokens, measure);
+          if (measure && state.turn.contextUsage) state.turn.contextUsage.used = measure(messages);
           const toolset = createHash('sha256').update(JSON.stringify(tools)).digest('hex').slice(0, 16);
           const fingerprints = messages.map(message => { const json = JSON.stringify(message); return { hash: createHash('sha256').update(json).digest('hex'), length: json.length }; });
           let sharedPrefixCharacters = 0;
@@ -366,15 +390,18 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
           state.lastModelInput = { toolset, messages: fingerprints };
           state.modelRouting = completion.routing;
           recordRound(completion, Date.now() - started, JSON.stringify(tools).length + fingerprints.reduce((sum, item) => sum + item.length, 0), { sharedPrefixCharacters, toolset });
-          delete worker.partial;
           if (!completion.toolCalls.length) {
             const { answer, status } = verifiedAnswer(state, completion.content);
             state.messages.push({ role: 'assistant', content: completion.content });
+            await manage('answer', completion.metrics);
+            delete worker.partial;
             return await finish(answer, status);
           }
+          delete worker.partial;
           const callIds = new Set(completion.toolCalls.map(call => call.id));
           if (callIds.size !== completion.toolCalls.length || completion.toolCalls.some(call => !call.id || call.type !== 'function' || !call.function?.name)) throw new Error('Invalid model tool call.');
           state.messages.push({ role: 'assistant', content: completion.content || null, tool_calls: completion.toolCalls });
+          await manage('tools', completion.metrics);
           state.batchStart = state.turn.steps.length;
           state.calls = [...completion.toolCalls];
           await saveOrStop(run, 'processing');

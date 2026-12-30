@@ -19,6 +19,28 @@ type InputProps = {
   cancel: () => Promise<void>;
 };
 
+function ContextMeter({ model, t }: Pick<InputProps, 'model' | 't'>) {
+  useSyncExternalStore(model.usage.subscribe, model.usage.getVersion, model.usage.getVersion);
+  useSyncExternalStore(model.contextLimit.subscribe, model.contextLimit.getVersion, model.contextLimit.getVersion);
+  const usage = model.usage.value;
+  const limit = usage?.limit ?? model.contextLimit.value;
+  const used = usage?.used ?? 0;
+  const percent = limit ? Math.min(100, used * 100 / limit) : 0;
+  const lines = [t.context, t.contextPercent(Math.floor(percent)),
+    t.contextCount(used.toLocaleString(), limit?.toLocaleString() ?? '…') + (usage?.estimated ? ` (${t.estimated})` : ''),
+    usage?.compactions ? t.compactCount(usage.compactions) : '', usage?.failed ? t.compactFailed : t.compactAt].filter(Boolean);
+  return <Tooltip arrow placement="top" title={<Box sx={{ textAlign: 'center', lineHeight: 1.6 }}>
+    {lines.map((line, i) => <Box key={line} sx={{ fontWeight: i === 1 ? 700 : 400 }}>{line}</Box>)}
+  </Box>}>
+    <Box tabIndex={0} role="img" aria-label={lines.join(' · ')} data-testid="bot2-context"
+      sx={{ position: 'relative', display: 'grid', placeItems: 'center', height: 40, minWidth: 28, cursor: 'help', borderRadius: 1 }}>
+      <CircularProgress aria-hidden variant="determinate" size={18} thickness={5} value={100} sx={{ color: 'text.disabled' }} />
+      <CircularProgress aria-hidden variant="determinate" size={18} thickness={5} value={percent}
+        sx={{ position: 'absolute', color: percent >= 80 ? 'warning.main' : 'primary.main' }} />
+    </Box>
+  </Tooltip>;
+}
+
 function QuestionInput({ model, t, busy, running, loading, hasImages, submit, cancel }: InputProps & {
   hasImages: boolean;
 }) {
@@ -87,13 +109,16 @@ export function Composer({ model, t, busy, running, loading, submit, cancel, set
       {!busy && <Attachments t={t} images={images} uploads={pdfs} draft={model} />}
       {reading && <CircularProgress size={18} />}
       <Stack direction="row" spacing={0.5} alignItems="flex-end">
+        {viewer && <Tooltip title={t.ideas}><span><IconButton type="button" aria-label={t.ideas} disabled={busy || running || loading || reading} onClick={() => void submit(t.ideaPrompt)}><LightbulbOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>}
         <input type="file" ref={upload} accept="image/png,image/jpeg,image/webp" multiple hidden onChange={event => { attach(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
         <Tooltip title={t.attachImages}><span><IconButton aria-label={t.attachImages} color="primary" disabled={busy || running || images.length >= 3} onClick={() => upload.current?.click()}><AttachFileIcon fontSize="small" /></IconButton></span></Tooltip>
-        <input type="file" ref={pdfUpload} accept="application/pdf,.pdf" multiple hidden onChange={event => { attachPdfs(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
-        <Tooltip title={t.attachPdfs}><span><Button size="small" disabled={busy || running || pdfs.length >= 3} onClick={() => pdfUpload.current?.click()} sx={{ minWidth: 38, px: 0.5 }}>PDF</Button></span></Tooltip>
-        {viewer && <Tooltip title={t.ideas}><span><IconButton type="button" aria-label={t.ideas} disabled={busy || running || loading || reading} onClick={() => void submit(t.ideaPrompt)}><LightbulbOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>}
+        {!viewer && <>
+          <input type="file" ref={pdfUpload} accept="application/pdf,.pdf" multiple hidden onChange={event => { attachPdfs(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
+          <Tooltip title={t.attachPdfs}><span><Button size="small" disabled={busy || running || pdfs.length >= 3} onClick={() => pdfUpload.current?.click()} sx={{ minWidth: 38, px: 0.5 }}>PDF</Button></span></Tooltip>
+        </>}
         <QuestionInput model={model} t={t} busy={busy} running={running} loading={loading || reading} hasImages={!!images.length}
           submit={submit} cancel={cancel} />
+        {viewer && <ContextMeter model={model} t={t} />}
       </Stack>
     </Box>
   );

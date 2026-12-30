@@ -1,4 +1,5 @@
 const ko = {
+  compacting: '대화 요약 중',
   copyQuestion: '질문 복사', copyAnswer: '답변 복사', copied: '복사했습니다', copyFailed: '클립보드에 복사하지 못했습니다',
   name: '사서', history: '사서 대화 기록', newConversation: '새 대화', close: '사서 닫기', question: '사서에게 부탁하기', send: '질문 보내기', cancel: '실행 중단',
   empty: '서재 정리를 맡기거나 여러 책에 걸친 주제를 물어보세요.', attachImages: '이미지 첨부', attachPdfs: '서재에 등록할 PDF 첨부',
@@ -21,6 +22,7 @@ const ko = {
 export type LibrarianText = typeof ko;
 
 const en: LibrarianText = {
+  compacting: 'Compacting conversation',
   copyQuestion: 'Copy question', copyAnswer: 'Copy answer', copied: 'Copied', copyFailed: 'Could not copy to the clipboard',
   name: 'Librarian', history: 'Librarian conversation history', newConversation: 'New conversation', close: 'Close the librarian', question: 'Ask the librarian', send: 'Send question', cancel: 'Stop',
   empty: 'Ask the librarian to organize your shelf, or about a topic across your books.', attachImages: 'Attach images', attachPdfs: 'Attach PDFs for library upload',

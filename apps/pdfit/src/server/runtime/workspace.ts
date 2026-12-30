@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readerPool } from './readerTiming.js';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
@@ -7,7 +7,7 @@ import { aiModelTimeoutMs, chatPreferences, DEFAULT_TTS_VOICE } from '@pdfit/pdf
 import {
   createViewerAiRouter, viewerAiSignal, createLibraryCommentsRouter, createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
   EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
-  withInferencePolicy, AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiChatCompletion, searchPublicWeb,
+  manageSessionContext, type SessionContextInput, withInferencePolicy, AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiChatCompletion, searchPublicWeb,
 } from '@pdfit/pdfit/server';
 import { createBot2Router } from '@pdfit/bot2/server';
 import { createLibrarianRouter, type LibrarianRouterOptions } from '@pdfit/librarian/server';
@@ -178,7 +178,29 @@ export async function createAccountWorkspace(
       metrics: { ...usage, model: model.model, queueMs, firstTokenMs, backend, affinity,
         ...(viewerSessionId && { relayRef: relayReference(headers, relaySession) }) } };
   };
+  // Reuse the same budget and calibration key through the input / completion pair.
+  // The actual requests still go through the account's current inference policy.
+  const budgets = new WeakMap<AbortSignal, { model: string; systemPrompt: string }>();
+  const manageContext = async (...args: SessionContextInput) => {
+    const [, , , signal, phase] = args;
+    let budget = budgets.get(signal);
+    if (!budget || phase === 'input') {
+      const [model, policy] = await Promise.all([resolveChat(), settings.inferencePolicy()]);
+      budget = { model: model?.model ?? '', systemPrompt: policy.systemPrompt ?? '' };
+      budgets.set(signal, budget);
+    }
+    return manageSessionContext(...args, {
+      ...budget,
+      async summarize(instructions, data, signal) {
+        const result = await botComplete([{ role: 'system', content: instructions }, { role: 'user', content: data }],
+          [], signal, undefined, undefined, undefined, 'compact-' + randomUUID(), data);
+        if (result.toolCalls.length) throw new Error('Unexpected summary tool call');
+        return result.content;
+      },
+    });
+  };
   const botServices = {
+    manageContext,
     ...createBot2Media(settings, modelRequest),
     searchBook: (book: { folder: string; filename: string; driveFileId?: string }, query: string, signal: AbortSignal) => embedding.searchBook(book, query, undefined, signal),
     searchLibrary: (query: string, signal: AbortSignal) => embedding.searchLibraryOcr(query, undefined, signal),

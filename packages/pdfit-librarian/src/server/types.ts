@@ -35,6 +35,9 @@ export interface LibrarianRouterOptions {
   searchLibrary?: (query: string, signal: AbortSignal) => Promise<unknown>;
   searchWeb?: (query: string, signal: AbortSignal) => Promise<unknown>;
   resolveExternalTools?: () => Promise<{ tools: LibrarianModelTool[]; invoke: (name: string, args: Record<string, unknown>) => Promise<unknown> } | undefined>;
+  manageContext?: (state: RunState, tools: LibrarianModelTool[], limit: number, signal: AbortSignal,
+    phase: 'input' | 'tools' | 'answer' | 'direct', metrics: LibrarianCompletion['metrics'], screen: string,
+    onCompact: () => void) => Promise<(messages: LibrarianModelMessage[]) => number>;
   contextTokens?: () => Promise<number | undefined>;
 }
 
@@ -52,6 +55,8 @@ export type RunState = {
   evidenceRouting?: LibrarianModelRouting;
   modelRounds: number;
   historyCount: number;
+  previousUsage?: { count: number; used: number };
+  calibration?: { key: string; estimate: number; measured: number };
   parentTurn?: string;
   screenHash?: string;
   /** Digest of the immutable part of messages, persisted before each model request. */

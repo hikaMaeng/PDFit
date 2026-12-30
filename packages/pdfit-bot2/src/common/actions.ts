@@ -62,7 +62,7 @@ const speechLine = object({ id, text: nonempty(10000) }, ['text']);
 export const actionCatalog: ActionSpec[] = [
   action('library.list_folders', '폴더 목록', 'List library folders and book counts.', 'read'),
   action('library.list_books', '폴더 책 목록', 'List PDF books inside one folder. Use exact folder name from list_folders.', 'read', { folder: name }, ['folder']),
-  action('library.upload_pdf', 'PDF 파일 등록', 'Upload a reader-selected PDF attachment to the explicitly requested library folder. Use the 1-based PDF upload index from the current question.', 'change', { folder: name, attachment: integer(1, 3) }, ['folder', 'attachment']),
+  action('library.upload_pdf', 'PDF 파일 등록', 'Upload a reader-selected PDF attachment to the explicitly requested library folder. Use the 1-based PDF upload index from the current question.', 'change', { folder: name, attachment: integer(1, 3) }, ['folder', 'attachment'], ['library']),
   action('library.recent', '최근 책', 'List recently read books.', 'read'),
   action('library.refresh', '서재 새로고침', 'Refresh the library catalog from available files.', 'change'),
   action('library.create_folder', '폴더 만들기', 'Create a library folder or child folder.', 'change', { name, parent: name }, ['name']),

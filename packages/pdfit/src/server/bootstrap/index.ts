@@ -185,4 +185,5 @@ export type { BookTagSuggestionProvider, BookTagSuggestionRequest, OpenAiCompati
 export { createLibraryCommentsRouter, serveCommentPost } from '../routes/commentPosts.js';
 export { postBoard } from '../postgres/commentPosts.js';
 
+export { manageSessionContext, type SessionContextInput } from '../services/sessionContext/index.js';
 export { sendInference, withInferencePolicy, promptDigest, type AccountPolicy } from '../services/inferencePolicy.js';
