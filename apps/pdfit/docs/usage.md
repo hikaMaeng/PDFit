@@ -186,7 +186,7 @@ Hover over a cover or open **Show document info** to find **AI auto tagging** af
 
 Select **Comments** at the bottom left of a card to open that book's board. Choose **New comment** to post a memo. Each page shows up to five full posts, newest first. Scroll the body when posts exceed the available height. The heading and page controls stay in view as the window resizes. Each post has its own edit and delete controls. **View bookmarks** in the title row opens the book's separate clip collection.
 
-The card's comment icon shows a gray **0** for an empty board and a yellow count when it has posts. It shows **9+** for ten or more posts. Hover over the icon to see the exact count.
+In cover and list views, the speech bubble shows the comment count inside its outline. A gray **0** means the board is empty. A gold number means it has posts. For **9+**, hover over the bubble to see the exact count of ten or more.
 
 A folder page lists PDFs by filename in Unicode code-point order after NFC normalization. Digits come first, followed by Latin capitals, lowercase, and Hangul. Use the toolbar to switch between list and cover views in folders, tags, and title search. The browser remembers the selected view under `pdfit.library.view`.
 

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { IconButton, Tooltip } from '@mui/material';
-import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
+import { IconButton, SvgIcon, Tooltip } from '@mui/material';
 import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import BookCommentsDialog from './BookCommentsDialog.js';
@@ -9,19 +8,15 @@ import { bookCommentsModel } from './model.js';
 import { COMMENT } from './resource.js';
 import type { AssistantPanelControls } from '../../assistantHost.js';
 
-const graphics = [
-  new URL('./assets/book-comment-0.svg', import.meta.url).href,
-  new URL('./assets/book-comment-1.svg', import.meta.url).href,
-  new URL('./assets/book-comment-2.svg', import.meta.url).href,
-  new URL('./assets/book-comment-3.svg', import.meta.url).href,
-  new URL('./assets/book-comment-4.svg', import.meta.url).href,
-  new URL('./assets/book-comment-5.svg', import.meta.url).href,
-  new URL('./assets/book-comment-6.svg', import.meta.url).href,
-  new URL('./assets/book-comment-7.svg', import.meta.url).href,
-  new URL('./assets/book-comment-8.svg', import.meta.url).href,
-  new URL('./assets/book-comment-9.svg', import.meta.url).href,
-  new URL('./assets/book-comment-9-plus.svg', import.meta.url).href,
-];
+function BookCommentIcon({ count }: { count?: number }) {
+  return <SvgIcon fontSize="small" viewBox="0 0 24 24">
+    <path d="M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2Z"
+      fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+    {count !== undefined && <text x="12" y="14" textAnchor="middle" fontFamily="Arial, sans-serif"
+      fontSize="11" fontWeight="bold">{count > 9 ? '9+' : count}</text>}
+  </SvgIcon>;
+}
+
 const emptySnapshot = () => undefined;
 const noopUnsubscribe = () => {};
 
@@ -56,10 +51,13 @@ export default function BookCommentButton({ book, disabled, registerControls }: 
   return <>
     <Tooltip title={countLabel ?? label}><span>
       <IconButton aria-label={label} aria-description={countLabel} aria-haspopup="dialog" size="small" disabled={disabled}
-        onClick={openComments} sx={{ color: 'primary.main' }}>
-        {count === undefined
-          ? <ChatBubbleOutlineIcon fontSize="small" />
-          : <img src={graphics[Math.min(count, 10)]} alt="" width={28} height={27} draggable={false} />}
+        onClick={openComments} sx={{ color: theme => {
+          if (count === undefined) return theme.palette.primary.main;
+          const dark = theme.palette.mode === 'dark';
+          if (count === 0) return dark ? '#a9b8cb' : '#626975';
+          return dark ? '#ffd353' : '#986500';
+        } }}>
+        <BookCommentIcon count={count} />
       </IconButton>
     </span></Tooltip>
     {open && <BookCommentsDialog book={book} onClose={() => { bookCommentsModel.close(); setOpen(false); }} />}
