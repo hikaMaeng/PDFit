@@ -1,6 +1,6 @@
 # 학습 만화 말풍선과 목차 표시 검증
 
-2026-12-07 KST. Free의 `origin/main` 기능 리비전 `d157976a`를 `npm run deploy:standalone`으로 배포했다. Docker 컨테이너 `pdfit-pdfit-1`은 healthy, 공개 포트는 `127.0.0.1:15203`이다. 서재 새로고침에서 PDF 791권과 폴더 5개를 확인했다. [사용법](../../../docs/study-comics.md)
+2026-12-07 KST. Free의 `origin/main` 기능 리비전 `d157976a`를 `npm run deploy:standalone`으로 배포했다. Docker 컨테이너 `pdfit-pdfit-1`은 healthy, 공개 포트는 `127.0.0.1:15203`이다. 서재 새로고침에서 PDF 791권과 폴더 5개를 확인했다. [사용법](https://github.com/hikaMaeng/PDFit/blob/725b9ed31b09885f85dd706e035bd05c66a6605b/apps/pdfit/docs/study-comics.md)
 
 ## 말풍선
 

@@ -1,6 +1,6 @@
 # 목차의 학습 만화 상태와 포즈 번들 검증
 
-2026-12-07 KST. Free 기능 리비전 `c9c4aeae`를 `origin/main`에 반영했다. `npm run deploy:standalone` 배포 후 Docker가 healthy이고 `127.0.0.1:15203/health`는 HTTP 200을 반환했다. 서재 재조회는 PDF 791권과 폴더 5개를 보고했다. [시험 계획](../../plans/study-comics-20261207.md)
+2026-12-07 KST. Free 기능 리비전 `c9c4aeae`를 `origin/main`에 반영했다. `npm run deploy:standalone` 배포 후 Docker가 healthy이고 `127.0.0.1:15203/health`는 HTTP 200을 반환했다. 서재 재조회는 PDF 791권과 폴더 5개를 보고했다. [시험 계획](https://github.com/hikaMaeng/PDFit/blob/725b9ed31b09885f85dd706e035bd05c66a6605b/apps/pdfit/tests/plans/study-comics-20261207.md)
 
 ## Chrome 목차 확인
 

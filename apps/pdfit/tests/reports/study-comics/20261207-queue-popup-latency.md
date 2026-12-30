@@ -1,6 +1,6 @@
 # 학습 만화 작업 큐와 저장본 조회 검증
 
-2026-12-07 KST. 학습 만화 변경 `547ab7ae`를 포함한 `origin/main` 리비전 `a77e366c`를 Free에 배포했다. Docker는 healthy, 공개 포트는 `127.0.0.1:15203`이다. 서재 재조회 결과는 PDF 791권과 폴더 5개였다. 배포 전 교육 데이터를 백업했다. 배포 전후 보관된 만화 1건, 캐릭터 11명, 사진 24장의 행 수가 일치했다. [시험 계획](../../plans/study-comics-20261207.md)
+2026-12-07 KST. 학습 만화 변경 `547ab7ae`를 포함한 `origin/main` 리비전 `a77e366c`를 Free에 배포했다. Docker는 healthy, 공개 포트는 `127.0.0.1:15203`이다. 서재 재조회 결과는 PDF 791권과 폴더 5개였다. 배포 전 교육 데이터를 백업했다. 배포 전후 보관된 만화 1건, 캐릭터 11명, 사진 24장의 행 수가 일치했다. [시험 계획](https://github.com/hikaMaeng/PDFit/blob/725b9ed31b09885f85dd706e035bd05c66a6605b/apps/pdfit/tests/plans/study-comics-20261207.md)
 
 ## Chrome
 

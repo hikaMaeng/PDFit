@@ -1,6 +1,6 @@
 # 학습 만화 작업큐 결과 미리보기
 
-[시험 계획](../../plans/study-comics-20261207.md) · [사용 방법](../../../docs/study-comics.md)
+[시험 계획](https://github.com/hikaMaeng/PDFit/blob/725b9ed31b09885f85dd706e035bd05c66a6605b/apps/pdfit/tests/plans/study-comics-20261207.md) · [사용 방법](https://github.com/hikaMaeng/PDFit/blob/725b9ed31b09885f85dd706e035bd05c66a6605b/apps/pdfit/docs/study-comics.md)
 
 ## 빌드와 회귀 시험
 

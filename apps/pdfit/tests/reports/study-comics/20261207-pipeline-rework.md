@@ -1,6 +1,6 @@
 # 학습 만화 단계별 재작업 검증
 
-2026-12-07 KST. 기능 커밋 `c12f4100`을 `origin/main`에 푸시하고 `npm run deploy:standalone`으로 Free를 배포했다. Docker 상태는 healthy, 공개 포트는 `127.0.0.1:15203`이다. 격리 Chrome 검증에도 같은 배포 이미지를 사용했다. [시험 계획](../../plans/study-comic-pipeline-20261207.md)
+2026-12-07 KST. 기능 커밋 `c12f4100`을 `origin/main`에 푸시하고 `npm run deploy:standalone`으로 Free를 배포했다. Docker 상태는 healthy, 공개 포트는 `127.0.0.1:15203`이다. 격리 Chrome 검증에도 같은 배포 이미지를 사용했다. [시험 계획](https://github.com/hikaMaeng/PDFit/blob/725b9ed31b09885f85dd706e035bd05c66a6605b/apps/pdfit/tests/plans/study-comic-pipeline-20261207.md)
 
 ## 작업 큐
 
