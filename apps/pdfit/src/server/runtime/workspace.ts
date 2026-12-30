@@ -148,7 +148,7 @@ export async function createAccountWorkspace(
     handleUpload: sharing ? filesystem => createSharedBookUpload(scope, filesystem, metadataStore, sharing.store) : undefined,
     metadataStore, readerCatalog: metadataStore.readerCatalog, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
     bookmarkAssetRoot: bookmarkRoot, legacyBookmarkAssets: false, watcherEnabled: false, strictLocalPaths: true,
-    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache,
+    generatedRoot: path.dirname(scope.assetsRoot), suggestBookTags, memoryCache,
     autoTagConcurrency: () => settings.queues.llm.limit,
     backgroundTasks: {
       scheduler, autoStart: false, thumbnailRoot: path.join(scope.assetsRoot, 'thumbnails'),

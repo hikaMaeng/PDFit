@@ -80,10 +80,6 @@ export async function createMaintenance() {
   const prepareStorage = async (accountId: string) => {
     const storage = await safeStorage.prepareStorage(accountId);
     if (process.platform !== 'win32') await chmod(storage.accountRoot, 0o2770);
-    const pdfCache = path.join(storage.cacheRoot, 'pdf-files');
-    await mkdir(pdfCache, { mode: 0o2770, recursive: true });
-    const pdfCacheInfo = await lstat(pdfCache);
-    if (!pdfCacheInfo.isDirectory() || pdfCacheInfo.isSymbolicLink()) throw new Error('Invalid PDF cache directory.');
     return storage.assetsRoot;
   };
   const applySchema = async (pool: Pool, assetsRoot: string) => {

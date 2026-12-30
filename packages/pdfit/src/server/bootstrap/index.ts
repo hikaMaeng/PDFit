@@ -26,7 +26,7 @@ export interface PdfitServerOptions {
   viewerIndexFile?: string;
   viewerBasePath?: string;
   maxUploadBytes?: number;
-  pdfCacheRoot?: string;
+  generatedRoot?: string;
   suggestBookTags?: import('../services/tagSuggestion.js').BookTagSuggestionProvider;
   /** Local runtime only: periodic background jobs such as thumbnail generation. */
   backgroundTasks?: PdfitBackgroundTaskOptions;
@@ -61,7 +61,6 @@ export { TaskScheduler } from '../tasks/taskScheduler.js';
 export { createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment } from '../tasks/backgroundTasks.js';
 export type { PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
 export { createTasksRouter } from '../routes/tasks.js';
-export { matchesReadTag } from '../routes/cachedPdf.js';
 export { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 export { EmbeddingStore } from '../embedding/store.js';
 export { EmbeddingService } from '../embedding/service.js';
@@ -94,7 +93,7 @@ export function createPdfitServer(options: PdfitServerOptions): Express {
       booksRootName,
       watcherEnabled,
       maxUploadBytes: options.maxUploadBytes,
-      pdfCacheRoot: options.pdfCacheRoot,
+      generatedRoot: options.generatedRoot,
       suggestBookTags: options.suggestBookTags,
       backgroundTasks: options.backgroundTasks,
       robo: options.robo,

@@ -25,7 +25,7 @@ test('PDFGPU retries the manifest through two library cooldowns', async t => {
   let requests = 0;
   const network = t.mock.method(globalThis, 'fetch', async (target, options) => {
     assert.match(target, /chunks\/manifest/);
-    assert.equal(options.cache, 'no-cache');
+    assert.equal(options.cache, 'no-store');
     if (++requests <= 2) return new Response(null, { status: 503, headers: { 'Retry-After': '15' } });
     return Response.json({ revision: 'first', generation: '1'.repeat(64), pageCount: 1, chunkSize: 20,
       chunks: [{id: 1, start: 1, end: 1}], pages: [{index: 0, widthPts: 10, heightPts: 20, rotation: 0}] });

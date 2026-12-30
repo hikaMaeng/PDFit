@@ -210,7 +210,9 @@ The dialog searches YES24 and Open Library for the filename without `.pdf`. The 
 
 ## Viewer toolbar
 
-The progress bar appears at the right of the title bar while the book loads. When a book loads in chunks, each box represents one chunk in page order. Gray boxes are waiting, yellow boxes are downloading, green boxes have arrived, and red boxes indicate a failed download. Hover over a box to see its page range and status. Once all chunks arrive, the bar disappears. Hover over the source icon to check the final count.
+On desktops and iPads, the title bar shows the folder, filename and tags on the left and the tools on the right. Each small icon precedes its caption. If the tools do not fit, scroll sideways along the row. A progress bar appears while the book loads.
+
+On phones, tap the translucent menu button at the top right to see the title and tools. Tap the button again or tap the page to dismiss the menu. Swipe to turn pages. The page slider, page number controls and left toolbar are unavailable on phones.
 
 Use the slider below the tools to jump through the book. The line is one pixel thick. You can click anywhere in the 24-pixel strip around it or drag the handle and release it at the page number shown above it. In two-page view, each step moves one spread. The arrows and page number field sit at the right end of the slider. To jump to an exact page, type its number and press Enter.
 
@@ -219,10 +221,6 @@ When Free opens the whole file, it tries to preview the requested or saved page 
 One-page and two-page views, continuous scrolling, fit controls, zoom, image adjustments, background colors, and canvas movement also work in the preview. A spread shows a loading message while its second image is pending. You can open the original download, comments, Bot, and saved clips while loading. Drawing, editing, text selection, clip capture, deskew, OCR, and translation require the full page. They become available when WebGPU draws the requested page from the same file revision. If preview preparation fails, the full viewer continues opening the PDF. [Preview acceptance test](../tests/plans/viewer-startup-preview-20261211.md)
 
 The viewer uses PDFium and WebGPU. Open it over HTTPS or from `http://localhost` or `http://127.0.0.1` on the server PC. A plain HTTP LAN address can serve the library but cannot open the WebGPU viewer.
-
-Select **Enter fullscreen** at the upper right to hide the title bar, top toolbar, and left toolbar. **Exit fullscreen** stays in the same corner and brings the controls back at the current zoom.
-
-The icon to the left of **Enter fullscreen** shows where the viewer read the PDF. Hover over it or focus it with Tab to see the source. The chip represents the in-memory cache, the storage icon represents the Docker disk cache, and the file icon represents the original file.
 
 Open **Display** next to **Image** to choose **1 Page** or **2 Pages** and toggle continuous scrolling with **Scroll**. In two-page view, turn on **Cover** to show the first page on its own.
 

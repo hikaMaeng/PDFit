@@ -28,7 +28,6 @@ function sourceOf(stat: BigIntStats): PageEditSource {
 
 export function createPageEditCoordinator(filesystem: FilesystemService, journal: PageEditJournal,
   ocr: () => OcrService | undefined, changed: (event: PdfPageEditEvent) => void,
-  invalidatePdf?: (path: string) => Promise<void>,
   catalog?: import('../postgres/readerCatalog.js').ReaderCatalog) {
   let submission: ReturnType<typeof createWritebackQueue> | undefined;
   const tails = new Map<string, Promise<unknown>>();
@@ -45,7 +44,6 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
   }
 
   async function finish(entry: PageEditJournalEntry, current: PageEditSource, service: OcrService | undefined) {
-    await invalidatePdf?.(file(entry.book));
     await service?.remapPageEdit(entry.book, entry.previous, current, entry.change);
     await journal.complete(entry, current);
     await service?.publishPageEdit(entry.book, current).catch((error) => console.warn('[page-edit] Could not prune old OCR files:', error));
@@ -105,7 +103,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
       guard: (book: PageEditBook, action: () => Promise<void>) => Promise<void>) {
       if (!catalog || !pdfitBackgroundTasksEnabled()) return;
       submission = createWritebackQueue(scheduler, filesystem, catalog,
-        (book, action) => guard(book, () => serial(book, action)), async path => { await invalidatePdf?.(path); },
+        (book, action) => guard(book, () => serial(book, action)),
         async (book, source) => { await ocr()?.publishPageEdit(book, source); });
     },
     async saveChunk(chunks: ChunkService, book: PageEditBook, revision: string, input: PdfPageEditInput,

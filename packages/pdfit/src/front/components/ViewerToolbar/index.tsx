@@ -6,7 +6,8 @@ import { PageSlider } from './PageSlider.js';
 import { ViewerPanel } from '../../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
 import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Box, Divider, IconButton, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
+import { usePhoneViewer, ViewerToolbarTarget } from './ViewerDocumentHeader.js';
+import { Box, Portal, Divider, IconButton, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import DesktopWindowsOutlinedIcon from '@mui/icons-material/DesktopWindowsOutlined';
 import CloseIcon from '@mui/icons-material/Close';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
@@ -97,17 +98,31 @@ type Props = {
 
 const toggleStyle = { ...buttonStyle, flex: 1, minHeight: 44, border: 0 };
 const displayRowStyle = { display: 'flex', alignItems: 'center', gap: 0.5,
-  '& .MuiIconButton-root': { flex: 1, minHeight: 44 } };
+  '& .MuiIconButton-root': { flex: 1, minHeight: 44 },
+  '& .MuiButtonBase-root > span': { flexDirection: 'column', gap: '2px', '& .MuiSvgIcon-root': { fontSize: 17 } } };
 const groupStyle = { display: 'flex', alignItems: 'center', flexShrink: 0, gap: 0.25 };
-const dividedGroupStyle = { ...groupStyle, borderInlineStart: '1px solid', borderColor: 'divider', paddingInlineStart: 0.5 };
 
-export function ViewerToolbarFrame({ children }: { children: ReactNode }) {
-  return <Box role="toolbar" aria-label={labels.controls} sx={{
-    display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', columnGap: 0.75,
-    px: { xs: 1, sm: 2 }, pt: 0.25, flexShrink: 0,
-    bgcolor: (theme) => theme.palette.mode === 'light' ? '#f5efe4' : 'background.paper',
-    borderBottom: '1px solid', borderColor: 'divider', position: 'relative', zIndex: 10,
-  }}>{children}</Box>;
+export function ViewerToolbarFrame({ children, navigation }: { children: ReactNode; navigation?: ReactNode }) {
+  const host = useContext(ViewerToolbarTarget);
+  const phone = usePhoneViewer();
+  const controls = <>
+    <Box sx={{
+      display: 'flex', alignItems: 'center', minWidth: 0, gap: 0.25,
+      '& .MuiIconButton-root': { flexShrink: 0, minWidth: 0, minHeight: 0, height: phone ? 40 : 24, py: 0, px: phone ? 1 : { xs: '3px', md: 0.75 } },
+      '& .MuiIconButton-root > svg': { fontSize: '0.625rem' },
+      '& .MuiIconButton-root img': { width: '0.625rem', height: '0.625rem' },
+      '& .MuiButton-root': { minHeight: 0, py: 0, fontSize: '0.625rem' },
+      '& .MuiButtonBase-root:not(.MuiIconButton-root)': { minHeight: 0, height: 20 },
+      '& > span': { display: 'flex' },
+      '& > div:empty': { display: 'none' },
+      ...(phone ? { flexWrap: 'wrap', justifyContent: 'flex-end' } : {
+        height: 24, overflowX: 'auto', scrollbarWidth: 'none', justifyContent: 'safe flex-end',
+      }),
+    }}>{children}</Box>
+    {!phone && navigation}
+  </>;
+  return host ? <Portal container={() => host.current}>{controls}</Portal>
+    : <Box role="toolbar" aria-label={labels.controls}>{controls}</Box>;
 }
 
 // see apps/pdfit/docs/usage.md#viewer-toolbar
@@ -388,7 +403,7 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
   'currentPage' | 'coverAloneSelected' | 'onNavigateToPage' | 'pageCount' | 'onNext' | 'nextDisabled'>) {
   const favorites = useFavoritePages();
   const { previous, next, marks } = favoriteStops(favorites?.pages ?? [], props.currentPage, props.pageCount, props.coverAloneSelected, favorites?.colors);
-  return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, gap: 0, flexBasis: '100%', minWidth: 0, height: 24 }}>
+  return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, gap: 0, gridColumn: '1 / -1', minWidth: 0, height: 24 }}>
     <PageSlider indicators={props.indicators} marks={marks} currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
       disabled={props.pageInputDisabled} navigate={props.onNavigateToPage} />
     {favorites && <FavoriteStep back target={previous} navigate={props.onNavigateToPage} />}
@@ -407,36 +422,31 @@ export function ViewerToolbar(props: Props) {
   const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
   const scanKey = scanBook && JSON.stringify([scanBook.folder, scanBook.filename, scanBook.revision]);
   const pagesPanel = useMemo(() => new ViewerPanel(), [scanKey]);
-  return <ViewerToolbarFrame>
-    <Box sx={{ ...groupStyle, maxWidth: '100%', flexWrap: 'wrap' }}>
-      <DisplayControls pageLayout={props.pageLayout} onPageLayoutChange={props.onPageLayoutChange}
-        coverAloneSelected={props.coverAloneSelected} onToggleSpreadCover={props.onToggleSpreadCover}
-        continuousScroll={props.continuousScroll} onToggleContinuousScroll={props.onToggleContinuousScroll}
-        onFitWidth={props.onFitWidth} onFitHeight={props.onFitHeight}
-        onZoomOut={props.onZoomOut} zoomOutDisabled={props.zoomOutDisabled} zoomInput={props.zoomInput}
-        onSubmitZoom={props.onSubmitZoom} onZoomIn={props.onZoomIn}
-        zoomInDisabled={props.zoomInDisabled} />
-      <ImageControls colorAdjustments={props.colorAdjustments} onColorAdjustmentsChange={props.onColorAdjustmentsChange}
-        showBackgroundControl={props.showBackgroundControl} deskew={props.deskew} pageCount={props.pageCount} />
-      {props.documentActions}
-    </Box>
-    {(props.pageOcrAction || scanBook) && <Box sx={{ ...dividedGroupStyle, borderColor: 'action.disabled' }}>
-      {props.pageOcrAction}
-      {scanBook && <ScanControls key={scanKey} panel={pagesPanel}
-        {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} registerAssistantPanel={props.registerAssistantPanel} />}
-    </Box>}
-    <Box sx={{ ...groupStyle, flexShrink: 1, minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto' }}>
-      <BookControls pageCount={props.pageCount} scanBook={props.scanBook} outlineId={props.outlineId}
-        onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} registerAssistantPanel={props.registerAssistantPanel}
-        onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen}
-        onSubmitPage={props.onSubmitPage} />
-      {scanBook && <ScanPagesButton {...scanBook} panel={pagesPanel} />}
-      {props.onDownload && <ViewerDownloadButton onDownload={props.onDownload} />}
-    </Box>
+  return <ViewerToolbarFrame navigation={
     <PageNavigation indicators={props.indicators} onPrevious={props.onPrevious} previousDisabled={props.previousDisabled} pageInput={props.pageInput}
       currentPage={props.currentPage} coverAloneSelected={props.coverAloneSelected} onNavigateToPage={props.onNavigateToPage}
       pageInputDisabled={props.pageInputDisabled}
       onSubmitPage={props.onSubmitPage} pageCount={props.pageCount} onNext={props.onNext}
       nextDisabled={props.nextDisabled} />
+  }>
+    <DisplayControls pageLayout={props.pageLayout} onPageLayoutChange={props.onPageLayoutChange}
+      coverAloneSelected={props.coverAloneSelected} onToggleSpreadCover={props.onToggleSpreadCover}
+      continuousScroll={props.continuousScroll} onToggleContinuousScroll={props.onToggleContinuousScroll}
+      onFitWidth={props.onFitWidth} onFitHeight={props.onFitHeight}
+      onZoomOut={props.onZoomOut} zoomOutDisabled={props.zoomOutDisabled} zoomInput={props.zoomInput}
+      onSubmitZoom={props.onSubmitZoom} onZoomIn={props.onZoomIn}
+      zoomInDisabled={props.zoomInDisabled} />
+    <ImageControls colorAdjustments={props.colorAdjustments} onColorAdjustmentsChange={props.onColorAdjustmentsChange}
+      showBackgroundControl={props.showBackgroundControl} deskew={props.deskew} pageCount={props.pageCount} />
+    {props.documentActions}
+    {props.pageOcrAction}
+    {scanBook && <ScanControls key={scanKey} panel={pagesPanel}
+      {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} registerAssistantPanel={props.registerAssistantPanel} />}
+    <BookControls pageCount={props.pageCount} scanBook={props.scanBook} outlineId={props.outlineId}
+      onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} registerAssistantPanel={props.registerAssistantPanel}
+      onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen}
+      onSubmitPage={props.onSubmitPage} />
+    {scanBook && <ScanPagesButton {...scanBook} panel={pagesPanel} />}
+    {props.onDownload && <ViewerDownloadButton onDownload={props.onDownload} />}
   </ViewerToolbarFrame>;
 }

@@ -16,7 +16,7 @@ type Payload = { book: PageEditBook; revision?: string };
 // and reject obsolete output under the same book lock as interactive edits.
 export function createWritebackQueue(scheduler: TaskSchedulerPort, filesystem: FilesystemService, catalog: ReaderCatalog,
   protect: (book: PageEditBook, work: () => Promise<void>) => Promise<void>,
-  invalidate: (path: string) => Promise<void>, published: (book: PageEditBook, source: PageEditSource) => Promise<void>) {
+  published: (book: PageEditBook, source: PageEditSource) => Promise<void>) {
   const { volume, checkLocalPath, booksRoot } = filesystem;
   const file = (book: PageEditBook) => filesystem.getFilePath(book.folder, book.filename);
   const task = ({folder, filename}: PageEditBook) => ({
@@ -50,10 +50,8 @@ export function createWritebackQueue(scheduler: TaskSchedulerPort, filesystem: F
           // acknowledge this exact output, never an unrelated external edit.
           if (!job.digest || createHash('sha256').update(await readLocalPdf(volume, path,
             localPdfRevision(stat), checkLocalPath)).digest('hex') !== job.digest) throw new PdfPageEditError('conflict');
-          await invalidate(path);
         } else {
           if (!outcome.ok) return; // durable row is retried by the next scheduler plan
-          await invalidate(path);
           stat = await replaceLocalPdf(volume, path, job.physicalRevision, outcome.result.bytes, async (base, _name, publish) => {
             if (job.sourceIdentity && chunkIdentity(base) !== job.sourceIdentity) throw new PdfPageEditError('conflict');
             await catalog.publishing(job, outcome.result.digest);

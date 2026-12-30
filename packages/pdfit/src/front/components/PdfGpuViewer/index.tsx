@@ -1,3 +1,4 @@
+import { usePhoneViewer } from '../ViewerToolbar/ViewerDocumentHeader.js';
 import { outlineMissCache } from '../../viewer/outlineMissCache.js';
 import { prepareExternal } from '../../viewer/chunks/external.js';
 import { ChunkPreparationDialog } from './ChunkPreparationDialog.js';
@@ -110,8 +111,7 @@ type Props = {
     openPanel(panel: string, page: number, pageCount: number, args: Record<string, unknown>): boolean;
     panelAction?: (panel: string, operation: string) => unknown | Promise<unknown>;
     execute?: (action: string, args: Record<string, unknown>, page: number, pageCount: number, navigate: (page: number) => void) => Promise<unknown>;
-    fullscreen?: () => boolean;
-    setFullscreen?: (fullscreen: boolean) => void };
+  };
   initialPage?: number | null;
   initialScale?: number;
   initialFitMode?: 'none' | 'width' | 'height';
@@ -121,7 +121,6 @@ type Props = {
   pageRequest?: number;
   onStateChange?: ViewerStateReporter;
   onPageChange?: (page: number) => void;
-  uiHidden?: boolean;
   documentActions?: RenderViewerDocumentActions;
   onDownload?: () => void;
   pageOcrAction?: RenderViewerDocumentActions;
@@ -200,7 +199,6 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   pageRequest,
   onStateChange,
   onPageChange,
-  uiHidden = false,
   documentActions,
   onDownload,
   readOnly = false,
@@ -229,7 +227,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const viewportId = useId();
   const [controller, setController] = useState<PdfGpuViewerController | null>(null);
-  const canvasMove = useCanvasMove(documentId, controller, viewportRef, uiHidden);
+  const phone = usePhoneViewer();
+  const canvasMove = useCanvasMove(documentId, controller, viewportRef, phone);
   const annotation = usePdfAnnotations(documentId, url, !readOnly);
   const assistantAnnotation = useRef(annotation);
   assistantAnnotation.current = annotation;
@@ -243,14 +242,14 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const clipPanelId = useId();
   const clipArmed = annotation.tool === 'bookmark';
   useEffect(() => {
-    if (uiHidden) annotation.selectTool('select');
-  }, [uiHidden, annotation.selectTool]);
+    if (phone) annotation.selectTool('select');
+  }, [phone, annotation.selectTool]);
   const bookmark = usePdfBookmarks({ enabled: clipArmed, controller, onCaptured: onBookmarkCaptured });
   const clips = useBookmarkEditor(clipArmed, bookmarks, onBookmarkUpdated, onBookmarkDeleted, onBookmarkRefresh);
   useEffect(() => {
-    if (!openClipsOnMount || !onBookmarkCaptured) return;
+    if (phone || !openClipsOnMount || !onBookmarkCaptured) return;
     annotation.toolModel.activate('bookmark');
-  }, [openClipsOnMount, annotation.toolModel, onBookmarkCaptured]);
+  }, [phone, openClipsOnMount, annotation.toolModel, onBookmarkCaptured]);
   const pan = usePdfPan(viewportRef, annotation.tool === 'select', () => {
     annotation.setSelectedId(null);
     activePdfTextSelection()?.selection.removeAllRanges();
@@ -281,24 +280,6 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   } | null>(null);
 
   const state = useViewerSnapshot(controller, EMPTY_CONTROLS, selectControls);
-  const fullscreenFit = useRef<{ controller: PdfGpuViewerController; mode: PdfGpuViewerState['fitMode']; zoom: number } | null>(null);
-  useLayoutEffect(() => {
-    if (!controller) return;
-    const { fitMode, zoom } = controller.getState();
-    if (uiHidden) {
-      if (fitMode === 'none') return;
-      // Hiding the toolbars resizes the viewport. Pause automatic fitting before the next frame.
-      fullscreenFit.current = { controller, mode: fitMode, zoom };
-      controller.setFitMode('none');
-      return;
-    }
-    const previous = fullscreenFit.current;
-    fullscreenFit.current = null;
-    if (previous?.controller !== controller || fitMode !== 'none' || previous.zoom !== zoom) return;
-    controller.setFitMode(previous.mode);
-    // A window resized during fullscreen may no longer fit at the same zoom.
-    if (controller.getState().zoom !== zoom) controller.setZoom(zoom);
-  }, [controller, uiHidden]);
   const inverted = colorAdjustments.invert;
   useLayoutEffect(() => { controller?.setColorAdjustments(colorAdjustments); }, [controller, colorAdjustments]);
   const opening = useMemo(() => new ViewerOpeningModel(), [url]);
@@ -511,16 +492,14 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   useEffect(() => {
     const viewport = viewportRef.current;
     if (openingLocked || !controller || !viewport || !onStateChange) return;
-    let last: Omit<ViewerStatePayload, 'uiHidden'> | undefined;
+    let last: ViewerStatePayload | undefined;
     const report = () => {
       const snapshot = controller.getState();
       // Wait for the opening frame, then follow the active page shown in the toolbar.
       // The next frame may arrive after the user closes the tab.
       if (!snapshot.activePage || (!last && !opening.isPainted(snapshot.activePage - 1))) return;
-      const paused = fullscreenFit.current;
-      const fitMode = snapshot.fitMode === 'none' && paused?.controller === controller && paused.zoom === snapshot.zoom
-        ? paused.mode : snapshot.fitMode;
-      const next: Omit<ViewerStatePayload, 'uiHidden'> = {
+      const { fitMode } = snapshot;
+      const next: ViewerStatePayload = {
         page: snapshot.activePage,
         scale: snapshot.zoom,
         fitMode: fitMode === 'page' ? snapshot.viewMode === 'spread' ? 'height' : 'none' : fitMode,
@@ -631,7 +610,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           deskew: current.deskew, ...current.colorAdjustments, tool: activeAnnotation.toolModel.getTool(),
           annotationStyle: activeAnnotation.displayedStyle, selectedAnnotation: activeAnnotation.selectedId,
           annotationSaveState: activeAnnotation.saveState, canUndo: activeAnnotation.canUndo, canRedo: activeAnnotation.canRedo, loadPhase: current.loadPhase,
-          background: viewerBackgroundPreference.getColor(), canvas: canvasMove.model.isEnabled(), fullscreen: assistantViewer.fullscreen?.() ?? uiHidden,
+          background: viewerBackgroundPreference.getColor(), canvas: canvasMove.model.isEnabled(),
           panX: viewportRef.current?.clientWidth ? canvasMove.model.position.x / viewportRef.current.clientWidth : 0,
           panY: viewportRef.current?.clientHeight ? canvasMove.model.position.y / viewportRef.current.clientHeight : 0 } };
     };
@@ -755,7 +734,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       if (action === 'viewer.open') {
         if (args.panel === 'outline') { openOutline(); return outlineState(); }
         if (args.panel === 'clips') {
-          if (assistantViewer.access === 'sample' || !onBookmarkCaptured) throw new Error('Clips are unavailable for this document.');
+          if (phone || assistantViewer.access === 'sample' || !onBookmarkCaptured) throw new Error('Clips are unavailable for this document.');
           canvasMove.model.setEnabled(false); if (!annotation.toolModel.isClipPanelOpen()) annotation.selectTool('bookmark'); return { opened: true };
         }
         if (typeof args.panel === 'string' && assistantPanels.current.has(args.panel)) {
@@ -767,7 +746,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       }
       if (action === 'viewer.select_tool') {
         if (typeof args.tool !== 'string' || !['select', 'bookmark', 'highlight', 'text', 'pen', 'rectangle', 'circle', 'line', 'arrow'].includes(args.tool)) throw new Error('Unknown annotation tool.');
-        if ((assistantViewer.access === 'sample' && args.tool !== 'select') || (readOnly && args.tool !== 'select' && args.tool !== 'bookmark')) throw new Error('Tool unavailable in this reader.');
+        if (((phone || assistantViewer.access === 'sample') && args.tool !== 'select') || (readOnly && args.tool !== 'select' && args.tool !== 'bookmark')) throw new Error('Tool unavailable in this reader.');
         canvasMove.model.setEnabled(false);
         if (annotation.toolModel.getTool() !== args.tool) annotation.selectTool(args.tool as AnnotationTool);
         return snapshot();
@@ -776,6 +755,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         if (readOnly || assistantViewer.access === 'sample') throw new Error('Annotations cannot be changed in this reader.');
         const active = assistantAnnotation.current;
         if (action === 'viewer.annotation_select') {
+          if (phone) throw new Error('Tool unavailable in this reader.');
           if (args.id === null) { active.setSelectedId(null); return { selected: null }; }
           const selected = active.annotations.find(item => item.id === args.id);
           if (!selected) throw new Error('The annotation was not found.');
@@ -857,7 +837,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         }
         const start = typeof args.startPage === 'number' ? args.startPage : 1, end = typeof args.endPage === 'number' ? args.endPage : current.pageCount;
         if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start || end > current.pageCount) throw new Error('Invalid page range.');
-        const response = await fetch(url, { cache: 'no-cache' });
+        const response = await fetch(url, { cache: 'no-store' });
         if (!response.ok || Number(response.headers.get('content-length')) > PDF_PAGE_EDIT_MAX_BYTES) throw new Error('PDF download unavailable.');
         const bytes = await response.arrayBuffer();
         if (bytes.byteLength > PDF_PAGE_EDIT_MAX_BYTES) throw new Error('PDF is too large for range export.');
@@ -906,6 +886,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       }
       const background = viewerBackgroundPalette.find(([, color]) => color === (typeof args.background === 'string' ? args.background.toLowerCase() : undefined))?.[1];
       if (args.background !== undefined && !background) throw new Error('Invalid viewer background.');
+      if (phone && args.canvas === 'enable') throw new Error('Tool unavailable in this reader.');
       if (args.layout === 'single' || args.layout === 'double') changePageLayout(args.layout);
       if (typeof args.coverAlone === 'boolean') selectSpreadCover(args.coverAlone ? 'alone' : 'paired');
       if (typeof args.continuous === 'boolean' && (controller.getState().scrollMode === 'continuous') !== args.continuous) toggleContinuousScroll();
@@ -913,10 +894,6 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       if (args.zoomStep === 'in') controller.zoomIn(); else if (args.zoomStep === 'out') controller.zoomOut();
       if (args.fit === 'width') controller.fitWidth(); else if (args.fit === 'height') controller.fitHeight(); else if (args.fit === 'page') controller.fitPage();
       if (typeof args.deskew === 'boolean') controller.setDeskew(args.deskew);
-      if (typeof args.fullscreen === 'boolean') {
-        if (!assistantViewer.setFullscreen) throw new Error('Fullscreen switching is unavailable.');
-        assistantViewer.setFullscreen(args.fullscreen);
-      }
       if (args.imagePreset === 'reset') onColorAdjustmentsChange(DEFAULT_COLOR_ADJUSTMENTS);
       if (args.imagePreset === 'night') onColorAdjustmentsChange({ ...DEFAULT_COLOR_ADJUSTMENTS, invert: true, brightness: -0.08, saturation: 0.75 });
       if (args.imagePreset === 'grayscale') onColorAdjustmentsChange({ ...DEFAULT_COLOR_ADJUSTMENTS, saturation: 0 });
@@ -937,7 +914,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     } });
     return () => { unregisterHost(); unsubscribeOutline?.(); };
   }, [assistantViewer, folder, filename, source, controller, opening, openingLocked, readOutline, outlineStorage, pageEdit, url, documentId, annotation, canvasMove, readOnly,
-    goToPage, openOutline, changePageLayout, selectSpreadCover, toggleContinuousScroll, onColorAdjustmentsChange, onBookmarkCaptured, onBookmarkUpdated, bookmarks, onBookmarkRefresh, outlinePanel, uiHidden]);
+    goToPage, openOutline, changePageLayout, selectSpreadCover, toggleContinuousScroll, onColorAdjustmentsChange, onBookmarkCaptured, onBookmarkUpdated, bookmarks, onBookmarkRefresh, outlinePanel, phone]);
 
   const selectAnnotationTool = useCallback((tool: AnnotationTool) => {
     canvasMove.model.setEnabled(false);
@@ -968,8 +945,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       data-pdf-state={opening.status}>
     <ChunkPreparationDialog opening={opening} filename={filename} />
     <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-      {gpuUnavailable && !uiHidden && (documentActions || pageOcrAction || onDownload) && <ViewerToolbarFrame>
-        {onDownload && <ViewerDownloadButton onDownload={onDownload} />}{documentActions?.()}{pageOcrAction?.()}
+      {gpuUnavailable && (documentActions || pageOcrAction || onDownload) && <ViewerToolbarFrame>
+        {documentActions?.()}{pageOcrAction?.()}{onDownload && <ViewerDownloadButton onDownload={onDownload} />}
       </ViewerToolbarFrame>}
       {gpuUnavailable && <Alert severity="error" action={initError === 'document' &&
         <Box component="button" type="button" onClick={() => {
@@ -978,11 +955,11 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           window.location.replace(destination);
         }}>{t(RSC.retry)}</Box>}>{t(initError === 'unsupported' ? RSC.unsupported : initError === 'document' ? RSC.documentUnavailable
         : isSecureContext ? RSC.webgpuUnavailable : RSC.webgpuInsecure)}</Alert>}
-      {!uiHidden && !gpuUnavailable && <ReaderToolbar controller={controller} startup={openingLocked} page={currentPage} pageCount={pageCount}
+      {!gpuUnavailable && <ReaderToolbar controller={controller} startup={openingLocked} page={currentPage} pageCount={pageCount}
         zoom={state.zoom}
         deskew={state.deskew === true} viewMode={state.viewMode} scrollMode={state.scrollMode} spreadPairing={state.spreadPairing}
         colorAdjustments={colorAdjustments} onColorAdjustmentsChange={onColorAdjustmentsChange} outlinePanel={outlinePanel} outlineId={outlineId}
-        onOpenOutline={openOutline} onDownload={onDownload} documentActions={readOnly && onBookmarkCaptured ? (page, count) => <>
+        onOpenOutline={openOutline} onDownload={onDownload} documentActions={!phone && readOnly && onBookmarkCaptured ? (page, count) => <>
           {documentActions?.(page, count)}
           <ClipButton toolModel={annotation.toolModel} panelId={clipPanelId} armed={clipArmed}
             disabled={!pageCount || openingLocked} selectTool={annotation.selectTool} />
@@ -999,7 +976,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" {...canvasDragHandlers(canvasMove.model, canvasDisabled, canvasMove.beginPan)}
             sx={{ width: '100%', height: '100%', position: 'relative', overflow: 'clip',
               '&[data-canvas-dragging], &[data-canvas-dragging] *': { cursor: 'grabbing' } }}>
-            <PositionedCanvas position={canvasMove.model.position} rightInset={PAGE_SCROLLBAR_WIDTH}>
+            <PositionedCanvas position={canvasMove.model.position} rightInset={phone ? 0 : PAGE_SCROLLBAR_WIDTH}>
               <Box ref={surfaceRef} data-testid="bookmark-capture-surface" sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0, position: 'relative', touchAction, cursor: clipArmed && onBookmarkCaptured ? 'crosshair' : annotation.tool === 'select' ? pan.active ? 'grabbing' : 'grab' : 'default' }} onTouchStart={pageSwipe.touchStart} onTouchEnd={pageSwipe.touchEnd} onTouchCancel={pageSwipe.touchCancel} onMouseDown={annotation.tool === 'select' ? pan.mouseDown : undefined} onPointerDown={annotation.tool === 'bookmark' ? bookmark.pointerDown : annotation.tool === 'select' ? pan.pointerDown : undefined} onPointerMove={annotation.tool === 'bookmark' ? bookmark.pointerMove : annotation.tool === 'select' ? pan.pointerMove : undefined} onPointerUp={annotation.tool === 'bookmark' ? (event) => void bookmark.pointerUp(event) : annotation.tool === 'select' ? pan.pointerUp : undefined} onPointerCancel={annotation.tool === 'bookmark' ? bookmark.cancelCapture : annotation.tool === 'select' ? pan.pointerCancel : undefined} onClickCapture={bookmark.suppressCaptureClick}>
                 <Box ref={viewportRef} id={viewportId} dir="ltr" role="region" aria-label="PDF viewer" data-testid="pdfgpu-scroll-area" sx={{
                   width: '100%', height: '100%', overflow: 'auto', scrollbarWidth: 'none', position: 'relative', visibility: openingLocked ? 'hidden' : 'visible',
@@ -1011,24 +988,24 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
                 {!openingLocked && controller && viewportRef.current && <ViewerLayers controller={controller} viewport={viewportRef.current} pageText={pageText}
                   toolModel={annotation.toolModel} annotations={annotation.annotations} documentId={documentId} tool={annotation.tool} style={annotation.style} selectedId={annotation.selectedId}
                   onSelect={annotation.setSelectedId} onCommit={annotation.commit} bookmarks={bookmarks} recentId={bookmark.recentId} clipTools={clips.tools} />}
-                {!openingLocked && !uiHidden && pageEdit && controller && viewportRef.current &&
+                {!openingLocked && pageEdit && controller && viewportRef.current &&
                   <PageEditLayer controller={controller} viewport={viewportRef.current} painted={opening.paintedPages} {...pageEdit} />}
                 {annotation.tool === 'select' && !canvasMove.enabled && bookmarks.some(item => item.comment) && <ClipCommentLayer surface={surfaceRef} />}
                 <BookmarkCapturePreview previewRef={bookmark.capturePreviewRef} />
               </Box>
             </PositionedCanvas>
-            {!uiHidden && canvasMove.enabled && <CanvasMoveSurface />}
-            {!openingLocked && controller && pageCount > 0 && <PageScrollbar viewportId={viewportId}
+            {!phone && canvasMove.enabled && <CanvasMoveSurface />}
+            {!phone && !openingLocked && controller && pageCount > 0 && <PageScrollbar viewportId={viewportId}
               currentPage={currentPage} pageCount={pageCount} pageStep={state.scrollMode === 'page' && state.viewMode === 'spread' ? 2 : 1}
               onPage={goToPage} indicators={indicators} />}
           </Box>
         </ViewerBackground>
-        {!uiHidden && !readOnly && <AnnotationControls tool={annotation.tool} toolModel={annotation.toolModel} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry}
+        {!phone && !readOnly && <AnnotationControls tool={annotation.tool} toolModel={annotation.toolModel} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry}
           pageSurfaceLocked={openingLocked}
           onToolChange={selectAnnotationTool}
           onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry} onRefresh={annotation.refresh}
           canvasMove={paletteCanvas} />}
-        {!uiHidden && <BookmarkSidebar id={clipPanelId} bookKey={documentId} armed={clipArmed && !openingLocked} toolModel={annotation.toolModel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} tools={clips.tools} onGoToPage={goToPage} />}
+        {!phone && <BookmarkSidebar id={clipPanelId} bookKey={documentId} armed={clipArmed && !openingLocked} toolModel={annotation.toolModel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} tools={clips.tools} onGoToPage={goToPage} />}
         {floatingPanel?.(goToPage, pageCount, visiblePage ?? currentPage)}
         <ViewerPanelSlot panel={outlinePanel}>{open =>
           <PdfOutlineDialog id={outlineId} bookKey={url} open={open} readOutline={readOutline}

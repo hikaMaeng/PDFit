@@ -20,7 +20,7 @@ async function request<T>(url: string, signal: AbortSignal, priority: RequestPri
   read: (response: Response) => Promise<T>, timeoutMs = 60_000): Promise<T> {
   return openPdfWithRetry(async () => {
     try {
-      const response = await fetch(url, { cache: 'no-cache', priority,
+      const response = await fetch(url, { cache: 'no-store', priority,
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) });
       if (response.status !== 200) {
         const delay = Number(response.headers.get('Retry-After'));

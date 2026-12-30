@@ -1,12 +1,14 @@
 // The page can start validation before the worker has opened Cache Storage.
 // Storage contains only hashed URL keys and server validators, never book data.
-const prefix = 'pdfit.read.v1.';
+const prefix = 'pdfit.read.v2.';
 const validTag = /^(?:W\/)?"[a-zA-Z0-9_+/=-]{1,128}"$/;
+
+const libraryRead = /^\/api\/(?:folders(?:\/recent-books|\/[^/]+\/files(?:\/[^/]+\/thumbnail)?)?|(?:viewer-state|outlines)\/[^/]+\/[^/]+|covers|tags(?:\/.*)?|tag-folders|favorites(?:\/.*)?|book-sharing(?:\/books\/[^/]+)?|drive\/mounts\/[^/]+\/books\/[^/]+\/cover)\/?$/i;
 
 const tiers = ['sessionStorage', 'localStorage'] as const;
 
 export function clearOtherReadCaches(account?: string) {
-  const stale = (key: string) => key.startsWith(prefix) && (!account || key !== prefix + account);
+  const stale = (key: string) => key.startsWith('pdfit.read.') && (!account || key !== prefix + account);
   for (const tier of tiers) {
     try {
       const storage = window[tier];
@@ -26,7 +28,7 @@ export function clearOtherReadCaches(account?: string) {
 // A normal sign-out keeps these for the next session.
 export async function clearDeletedAccountData(account: string) {
   const suffix = '.account.' + encodeURIComponent(account);
-  const owned = (key: string) => key === prefix + account || (key.startsWith('pdfit') && key.endsWith(suffix));
+  const owned = (key: string) => (key.startsWith('pdfit.read.') && key.endsWith('.' + account)) || (key.startsWith('pdfit') && key.endsWith(suffix));
   for (const tier of tiers) {
     try {
       const storage = window[tier];
@@ -68,8 +70,7 @@ export function startReadCache(account: string) {
       const next = response.headers.get('ETag');
       const size = Number(response.headers.get('Content-Length'));
       const type = response.headers.get('Content-Type') ?? '';
-      const limitBytes = type.startsWith('application/pdf') ? 192 * 1024 * 1024
-        : type.startsWith('image/') ? 1024 * 1024 : 256 * 1024;
+      const limitBytes = type.startsWith('image/') ? 1024 * 1024 : 256 * 1024;
       if (response.status !== 200 || !(size > 0 && size <= limitBytes) || !next || !validTag.test(next) ||
           !response.headers.get('Cache-Control')?.includes('must-revalidate')) return;
       for (const tier of tiers) {
@@ -89,7 +90,7 @@ export function startReadCache(account: string) {
     hint(request: Request, headers: Headers) {
       if (closed || request.method !== 'GET' || request.cache === 'no-store' || request.cache === 'reload' ||
           !navigator.serviceWorker.controller || headers.has('Range') || headers.has('If-None-Match') ||
-          !/^\/api\/(?:folders|viewer-state|outlines|tags|favorites|tag-folders|covers|book-sharing|drive\/mounts)(?:\/|$)/.test(new URL(request.url).pathname)) return;
+          !libraryRead.test(new URL(request.url).pathname)) return;
       return validator(request, headers);
     },
     close() {

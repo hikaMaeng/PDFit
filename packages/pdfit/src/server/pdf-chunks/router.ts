@@ -2,7 +2,7 @@ import { pipeline } from 'node:stream/promises';
 import type { Router, Request, Response } from 'express';
 import { PDF_CHUNK_STREAM } from '../../common/protocol/pdfChunks.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
-import { matchesReadTag } from '../routes/cachedPdf.js';
+import { matchesReadTag } from '../routes/servePdf.js';
 import { LibraryFileOperationError } from '../services/libraryFileOperations.js';
 import { ChunkUnsupported, type ChunkService } from './service.js';
 import { validBook } from './storage.js';
@@ -74,7 +74,7 @@ export function mountChunkRoutes(router: Router, service: ChunkService) {
         if (res.destroyed) return;
         const tag = '"' + hash + '"';
         res.set({ 'X-Pdfit-Chunk-Generation': generation, 'X-Pdfit-Chunk-Id': String(id),
-          'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff', ETag: tag });
+          'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', ETag: tag });
         if (matchesReadTag(req, tag)) { res.status(304).end(); return; }
         res.type('application/pdf').set('Content-Length', String(size));
         if (req.method === 'HEAD') { res.end(); return; }

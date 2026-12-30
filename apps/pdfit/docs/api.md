@@ -75,13 +75,11 @@ For a selected cover, the server builds the image path from the catalog version 
 
 Free caches the last YES24 table of contents lookup per book in PostgreSQL. A match lasts 24 hours and a missing result lasts one hour. A different ISBN, filename or PDF version causes another lookup. Temporary upstream errors are retried on the next request.
 
-## Local PDF cache
+## PDF delivery
 
-The Free container keeps two full PDFs in memory and twenty on disk, in order of last read. The byte limits are 256 MiB and 8 GiB. Active reads and temporary copies count toward the limits. The first request streams the requested bytes from the library while one background copy runs. Files above a tier's limit skip that tier. The response header `X-Pdfit-Cache` reports `miss`, `disk` or `memory` for a PDF body.
+The viewer requests chunks from the library. For a whole file, a byte range or a download, [the server](../../../packages/pdfit/src/server/routes/servePdf.ts) streams from an open file handle. A plain HEAD request can use the catalog size. The server checks the requested revision before sending bytes. During a [queued rename](../../../packages/pdfit/src/server/services/libraryFileOperations.ts), the reader follows the file to its current path. A pending deletion returns `404`.
 
-Free stores disk copies under `.pdfit-data/<account>/cache/pdf-files` on the configured book volume. When a request needs PDF bytes, the server checks the physical file. A matching conditional GET or a simple HEAD can use the catalog alone.
-
-The Free viewer keeps the open PDF as a Blob. PDF.js reads slices of that Blob for text selection and the table of contents, including after PDFGPU transfers its input buffer to a worker. The viewer releases the snapshot when it closes the book.
+Local, shared and Drive PDF responses use `private, no-store`. The browser keeps the data it needs to render the open document. The service worker skips PDF requests.
 
 ### Browser cache policy
 
@@ -89,16 +87,12 @@ The Free viewer keeps the open PDF as a Blob. PDF.js reads slices of that Blob f
 | --- | --- | --- |
 | sessionStorage | 32 URL hashes and ETags | Repeat requests in one tab |
 | localStorage | 128 URL hashes and ETags | New tabs and later visits |
-| Service worker Cache Storage | Two PDFs up to 192 MiB each, 256 images up to 1 MiB each and 48 JSON responses up to 256 KiB each | After a matching 304 from the authenticated server |
+| Service worker Cache Storage | 256 images up to 1 MiB each and 48 JSON responses up to 256 KiB each | After a matching 304 from the authenticated server |
 | Private HTTP cache | Eligible GET and HEAD responses with validators | Browser revalidation, including when a worker cannot run |
 
 The [worker](../public/pdfit-cache.js) checks the account and full request URL. It skips byte ranges, downloads, writes and explicit reloads. A missing body after a 304 triggers another fetch. Network failure or a rejected grant never authorizes a cached response. Signing out clears the account's hints and requests deletion of its Cache Storage entries. Session and settings responses stay outside this cache.
 
-Local PDFs use weak ETags derived from the catalog registration, source stamp and committed revision. Shared PDFs use the published digest after checking the grant and version. Drive PDFs use the provider's SHA-256 checksum when available. A previously served thumbnail can return 304 after the server checks its library row. Folder and cover changes clear the remembered tags. JSON lists still run their database queries before Express compares ETags.
-
-App renames move the cache entry to the new path. If SMB reports a different file identity after a move, the cache verifies the contents once. Accepted deletes evict both copies and return `404` while the file worker finishes. Uploads and page edits evict the previous bytes. Only changes made through PDFit update the catalog.
-
-[Cache service](../../../packages/pdfit/src/server/services/pdfFileCache.ts#createPdfFileCache) · [PDF response](../../../packages/pdfit/src/server/routes/cachedPdf.ts#serveCachedPdf) · [File operation queue](../../../packages/pdfit/src/server/services/libraryFileOperations.ts)
+A previously served thumbnail can return 304 after the server checks its library row. Folder and cover changes clear the remembered tags. JSON lists still run their database queries before Express compares ETags.
 
 ## Page edit behavior
 

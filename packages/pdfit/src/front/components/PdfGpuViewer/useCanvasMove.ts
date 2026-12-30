@@ -7,7 +7,7 @@ export function useCanvasMove(
   documentId: string,
   controller: PdfGpuViewerController | null,
   viewportRef: RefObject<HTMLDivElement | null>,
-  uiHidden: boolean,
+  phone: boolean,
 ) {
   const model = useMemo(() => new CanvasMoveModel(), [documentId]);
   const enabled = useSyncExternalStore(model.subscribe, model.isEnabled, model.isEnabled);
@@ -15,8 +15,8 @@ export function useCanvasMove(
   const scroll = useMemo(() => new CanvasScroll(), [documentId, controller]);
 
   useEffect(() => {
-    if (uiHidden) model.setEnabled(false);
-  }, [model, uiHidden]);
+    if (phone) model.setEnabled(false);
+  }, [model, phone]);
 
   const reset = useCallback(() => {
     scroll.reset();

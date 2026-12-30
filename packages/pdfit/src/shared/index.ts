@@ -6,7 +6,6 @@ export interface ViewerStateRecord {
   fitMode: string;
   viewMode: string;
   inverted: boolean;
-  uiHidden: boolean;
   scrollTop: number;
   roboMinimized?: boolean;
 }

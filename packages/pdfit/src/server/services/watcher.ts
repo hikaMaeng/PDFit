@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { UPLOAD_STAGING_PREFIX } from './filesystem.js';
 import { createLibraryVolumeGuard, type LibraryVolumeGuard } from './libraryVolume.js';
-import type { PdfFileCache } from './pdfFileCache.js';
 import { touches } from './libraryFileOperations.js';
 import { isLibraryFolderPath, parentLibraryFolder } from '../../common/protocol/library-folder/index.js';
 import type { BookRecord, MetadataStore } from '../../shared/index.js';
@@ -31,9 +30,8 @@ export function createWatcher(options: {
   catalogOnly?: boolean;
   /** Every disk access goes through it so a dead mount cannot hang the server. */
   volume?: LibraryVolumeGuard;
-  pdfCache?: PdfFileCache;
 }): WatcherController {
-  const { booksRoot, rootFolderName, metadataStore, pdfCache } = options;
+  const { booksRoot, rootFolderName, metadataStore } = options;
   const volume = options.volume ?? createLibraryVolumeGuard();
   const stat = (target: string) => volume.run(() => fs.promises.stat(target)).catch((error: unknown) => {
     if (isMissing(error)) return null;
@@ -157,10 +155,8 @@ export function createWatcher(options: {
         const ref = isPdf ? { folder, filename: name } : { folder: child };
         if ((await metadataStore.libraryFileOperations?.list())?.some((operation) => touches(operation, ref))) return false;
         if (isPdf) {
-          await pdfCache?.invalidate(fullPath);
           await metadataStore.purgeFile(folder, name);
         } else {
-          await pdfCache?.invalidateFolder(fullPath);
           for (const watched of dirWatchers.keys()) {
             if (watched === fullPath || watched.startsWith(fullPath + path.sep)) closeWatcher(watched);
           }
@@ -176,7 +172,7 @@ export function createWatcher(options: {
     bus.emit('change', 'favorites-changed');
   }
 
-  async function scanBooks(signal: AbortSignal, snapshot?: Map<string, fs.BigIntStats>): Promise<BookRecord[]> {
+  async function scanBooks(signal: AbortSignal): Promise<BookRecord[]> {
     const books: BookRecord[] = [];
     const readDir = async (dir: string) => {
       signal.throwIfAborted();
@@ -199,7 +195,6 @@ export function createWatcher(options: {
           throw error;
         });
         if (!info?.isFile()) continue;
-        snapshot?.set(source, info);
         books.push({ folder, filename: entry.name, size: Number(info.size), modified_at: new Date(Math.round(Number(info.mtimeNs) / 1e6)).toISOString() });
       }
     };
@@ -232,21 +227,10 @@ export function createWatcher(options: {
       activeScan = controller;
       const { signal } = controller;
       try {
-        const snapshot = pdfCache && new Map<string, fs.BigIntStats>();
-        const books = await scanBooks(signal, snapshot);
+        const books = await scanBooks(signal);
         await queueIndexWrite(async () => {
           signal.throwIfAborted();
           await metadataStore.syncBooks(books);
-          if (pdfCache && snapshot) {
-            const ignored = new Set<string>();
-            for (const { source, destination } of await metadataStore.libraryFileOperations?.list() ?? []) {
-              for (const ref of destination ? [source, destination] : [source]) {
-                ignored.add(path.join(options.resolveFolderPath(ref.folder), ref.filename));
-              }
-            }
-            signal.throwIfAborted();
-            await pdfCache.reconcile(snapshot, ignored);
-          }
         });
         signal.throwIfAborted();
         bus.emit('change', 'folders-changed');

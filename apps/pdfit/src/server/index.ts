@@ -85,7 +85,7 @@ async function removeWorkspace(accountId: string, deleting = false) {
     try {
       await mounted.workspace.scheduler.stop();
     } finally {
-      try { await mounted.workspace.assembly.closePdfCache(); }
+      try { mounted.workspace.assembly.closeChunks(); }
       finally {
         mounted.workspace.memoryCache.dispose();
         mounted.release();

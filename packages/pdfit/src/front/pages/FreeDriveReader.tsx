@@ -7,7 +7,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { FREE_DRIVE_PATH, driveIdPattern, uuidPattern } from '../../common/protocol/free-drive/index.js';
 import PdfGpuViewer from '../components/PdfGpuViewer/index.js';
 import DocumentExportDialog from '../components/DocumentExportDialog.js';
-import ViewerDocumentHeader from '../components/ViewerToolbar/ViewerDocumentHeader.js';
+import ViewerDocumentHeader, { ViewerMain } from '../components/ViewerToolbar/ViewerDocumentHeader.js';
 import { freeDriveFolderHref } from '../model/freeDriveModel.js';
 import { ViewerSessionModel } from '../viewer/sessionModel.js';
 import { drivePosition } from '../api/viewerState.js';
@@ -47,10 +47,7 @@ export default function FreeDriveReader() {
   const { AssistantExtension } = usePdfitFrontConfig();
   const colorAdjustments = useSyncExternalStore(model.subscribe, model.getColorAdjustments);
   const [exportOpen, setExportOpen] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
   const [progressHost, setProgressHost] = useState<HTMLDivElement | null>(null);
-  const fullscreenRef = useRef(fullscreen);
-  fullscreenRef.current = fullscreen;
   const [assistantLauncher, setAssistantLauncher] = useState<HTMLElement | null>(null);
   const [clipsFailed, setClipsFailed] = useState(false);
   useEffect(() => { document.title = name; }, [name]);
@@ -92,8 +89,6 @@ export default function FreeDriveReader() {
   const assistantViewer = useMemo(() => AssistantExtension && url ? {
     book: assistantBook,
     access: 'free-drive' as const,
-    fullscreen: () => fullscreenRef.current,
-    setFullscreen: (value: boolean) => { setFullscreen(value); },
     register(host: AssistantHost) { port.current = host; return () => { if (port.current === host) port.current = null; }; },
     async captureClip(capture: PdfGpuCaptureResult, update: UpdateBookmarkRequest) {
       const item = await clips.create({ operationId: createBrowserUuid(), pageIndex: capture.pageIndex, rect: capture.rect,
@@ -145,13 +140,12 @@ export default function FreeDriveReader() {
     },
   }), [assistantBook]);
 
-  return <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100dvh', overflow: 'hidden' }}>
+  return <ViewerMain>
     <ViewerDocumentHeader folder={folder} filename={name} onBack={() => window.location.assign(returnPath)}
-      progressRef={setProgressHost}
-      fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen((current) => !current)} />
+      progressRef={setProgressHost} />
     {url && stateLoaded && <>
       {clipsFailed && <Alert severity="error">{t('clipLoadFailed')}</Alert>}
-      <PdfGpuViewer key={url} url={url} external readOnly uiHidden={fullscreen} colorAdjustments={colorAdjustments}
+      <PdfGpuViewer key={url} url={url} external readOnly colorAdjustments={colorAdjustments}
         progressHost={progressHost}
         initialPage={request?.store === store ? request.page : savedState?.page}
         pageRequest={request?.version} onStateChange={reportPage}
@@ -166,5 +160,5 @@ export default function FreeDriveReader() {
       <DocumentExportDialog open={exportOpen} folder={folder} filename={name} documentUrl={url} onClose={() => setExportOpen(false)} />
       {AssistantExtension && <AssistantExtension host={assistantHost} surface="viewer" launcher={assistantLauncher} />}
     </>}
-  </Box>;
+  </ViewerMain>;
 }

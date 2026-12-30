@@ -228,7 +228,7 @@ connection failures and 502, 503 or 504 through the library guard's cooldown.
 The viewer offers a manual retry after five automatic attempts. A missing file
 still triggers the existing library refresh and missing-document message.
 
-PDFGPU also uses the initial-open retry when [loading the full PDF](../src/front/viewer/documentLoadSource.ts).
+PDFGPU also uses the initial-open retry when [requesting chunks](../src/front/viewer/chunks/http.ts).
 For 502, 503 and 504 responses, it waits for the backoff or the server's numeric
 `Retry-After` (up to 15 seconds), whichever is longer. After five retries, it
 shows the opening error. Closing the viewer cancels the pending retry. A 404 or

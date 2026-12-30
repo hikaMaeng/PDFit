@@ -1,3 +1,4 @@
+import { usePhoneViewer } from '../ViewerToolbar/ViewerDocumentHeader.js';
 import { outlineMissCache } from '../../viewer/outlineMissCache.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import React, { useState, useEffect, useId, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
@@ -128,7 +129,6 @@ interface Props {
   /** 뷰어 내부 상태(page/scale/fitMode/viewMode/inverted/scrollTop) 변경 시 호출 */
   onStateChange?: ViewerStateReporter;
   /** 상위(PdfViewerPage)에서 스페이스바로 토글된 UI 숨김 상태 */
-  uiHidden?: boolean;
   documentActions?: RenderViewerDocumentActions;
   pageOcrAction?: RenderViewerDocumentActions;
   floatingPanel?: (onPage: (page: number) => void, pageCount: number, currentPage: number) => React.ReactNode;
@@ -154,7 +154,6 @@ export default function PdfViewer({
   initialScrollTop,
   onPageChange,
   onStateChange,
-  uiHidden = false,
   documentActions,
   pageOcrAction,
   floatingPanel,
@@ -203,12 +202,13 @@ export default function PdfViewer({
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
   const initialPageAppliedRef = useRef(false);
   const initialPageRef = useRef(initialPage);
+  const phone = usePhoneViewer();
   const annotation = usePdfAnnotations(url);
-  const indicators = usePageIndicators(bookmarks, annotation.annotations, totalPages && !uiHidden ? scanBook : undefined);
+  const indicators = usePageIndicators(bookmarks, annotation.annotations, totalPages && !phone ? scanBook : undefined);
   const clipArmed = annotation.tool === 'bookmark';
   useEffect(() => {
-    if (uiHidden) annotation.selectTool('select');
-  }, [uiHidden, annotation.selectTool]);
+    if (phone) annotation.selectTool('select');
+  }, [phone, annotation.selectTool]);
   const clips = useBookmarkEditor(clipArmed, bookmarks, onBookmarkUpdated, onBookmarkDeleted);
   useEffect(() => {
     if (clipArmed) return;
@@ -263,7 +263,7 @@ export default function PdfViewer({
   const baseVpRef = useRef<{ width: number; height: number } | null>(null);
 
   // 상태 스냅샷 — 스크롤 핸들러 등 이벤트에서 최신 상태를 참조할 때 사용
-  const stateSnapshotRef = useRef<Omit<ViewerStatePayload, 'uiHidden'>>({
+  const stateSnapshotRef = useRef<ViewerStatePayload>({
     page: 1,
     scale: initialScale ?? DEFAULT_VIEWER_ZOOM,
     fitMode: initialFitMode ?? 'none',
@@ -869,7 +869,7 @@ export default function PdfViewer({
   if (loading) {
     return (
       <>
-        {!uiHidden && (documentActions || pageOcrAction) && <ViewerToolbarFrame>{documentActions?.()}{pageOcrAction?.()}</ViewerToolbarFrame>}
+        {(documentActions || pageOcrAction) && <ViewerToolbarFrame>{documentActions?.()}{pageOcrAction?.()}</ViewerToolbarFrame>}
         <Box sx={{ position: 'relative', flex: 1, minHeight: 0 }}>
           <PdfLoadingProgress progress={loadProgress} determinate={loadProgressDeterminate && !rangeLoading && !waitingForPdf}
             label={waitingForPdf ? t(RSC.VIEWER_PDF_OPEN_RETRYING_STATUS) : rangeLoading ? ui('첫 페이지를 준비하고 있습니다…') : undefined} />
@@ -881,7 +881,7 @@ export default function PdfViewer({
 
   if (error) {
     return <>
-      {!uiHidden && (documentActions || pageOcrAction) && <ViewerToolbarFrame>{documentActions?.()}{pageOcrAction?.()}</ViewerToolbarFrame>}
+      {(documentActions || pageOcrAction) && <ViewerToolbarFrame>{documentActions?.()}{pageOcrAction?.()}</ViewerToolbarFrame>}
       <Box sx={{ p: 4, position: 'relative', flex: 1, minHeight: 0 }}><Alert severity="error" action={error.kind === 'temporary' && <Button color="inherit" size="small" onClick={() => setLoadRevision((value) => value + 1)}>{t('retry')}</Button>}>
         {error.kind === 'temporary' ? t(RSC.VIEWER_PDF_OPEN_UNAVAILABLE_ALERT) : error.kind === 'missing' ? t('documentUnavailable') : error.message}
       </Alert>{floatingPanel?.(goToPage, totalPages, currentPage)}</Box>
@@ -892,49 +892,47 @@ export default function PdfViewer({
     <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden', position: 'relative' }}>
 
       {/* ── 툴바 (UI 숨김 시 사라짐) ── */}
-      {!uiHidden && (
-        <ViewerToolbar
-          pageLayout={pageLayout}
-          coverAloneSelected={pageLayout === 'double' && !continuousScroll ? spreadCover === 'alone' : undefined}
-          continuousScroll={continuousScroll}
-          zoomInput={String(Math.round(scale * 100))}
-          zoomOutDisabled={scale <= ZOOM_LEVELS[0]}
-          zoomInDisabled={scale >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1]}
-          colorAdjustments={colorAdjustments}
-          documentActions={documentActions?.(currentPage, totalPages)}
-          pageOcrAction={pageOcrAction?.(currentPage, totalPages)}
-          scanBook={scanBook} indicators={indicators}
-          outlineOpen={outlineOpen}
-          outlineDisabled={!docReady}
-          outlineId={outlineId}
-          currentPage={currentPage}
-          pageCount={totalPages}
-          previousDisabled={isPrevDisabled}
-          nextDisabled={isNextDisabled}
-          onPageLayoutChange={selectPageLayout}
-          onToggleSpreadCover={() => selectSpreadCover(spreadCover === 'alone' ? 'paired' : 'alone')}
-          onToggleContinuousScroll={toggleContinuousScroll}
-          onFitWidth={() => setFitMode('width')}
-          onFitHeight={() => setFitMode('height')}
-          onZoomOut={zoomOut}
-          onZoomIn={zoomIn}
-          onSubmitZoom={submitZoom}
-          onColorAdjustmentsChange={onColorAdjustmentsChange}
-          onOpenOutline={() => setOutlineOpen(true)}
-          onPrevious={prevPage}
-          onNext={nextPage}
-          onNavigateToPage={selectScanPage}
-          onSubmitPage={(value) => {
-            const page = Number.parseInt(value, 10);
-            if (Number.isFinite(page)) goToPage(page);
-          }}
-        />
-      )}
+      <ViewerToolbar
+        pageLayout={pageLayout}
+        coverAloneSelected={pageLayout === 'double' && !continuousScroll ? spreadCover === 'alone' : undefined}
+        continuousScroll={continuousScroll}
+        zoomInput={String(Math.round(scale * 100))}
+        zoomOutDisabled={scale <= ZOOM_LEVELS[0]}
+        zoomInDisabled={scale >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1]}
+        colorAdjustments={colorAdjustments}
+        documentActions={documentActions?.(currentPage, totalPages)}
+        pageOcrAction={pageOcrAction?.(currentPage, totalPages)}
+        scanBook={scanBook} indicators={indicators}
+        outlineOpen={outlineOpen}
+        outlineDisabled={!docReady}
+        outlineId={outlineId}
+        currentPage={currentPage}
+        pageCount={totalPages}
+        previousDisabled={isPrevDisabled}
+        nextDisabled={isNextDisabled}
+        onPageLayoutChange={selectPageLayout}
+        onToggleSpreadCover={() => selectSpreadCover(spreadCover === 'alone' ? 'paired' : 'alone')}
+        onToggleContinuousScroll={toggleContinuousScroll}
+        onFitWidth={() => setFitMode('width')}
+        onFitHeight={() => setFitMode('height')}
+        onZoomOut={zoomOut}
+        onZoomIn={zoomIn}
+        onSubmitZoom={submitZoom}
+        onColorAdjustmentsChange={onColorAdjustmentsChange}
+        onOpenOutline={() => setOutlineOpen(true)}
+        onPrevious={prevPage}
+        onNext={nextPage}
+        onNavigateToPage={selectScanPage}
+        onSubmitPage={(value) => {
+          const page = Number.parseInt(value, 10);
+          if (Number.isFinite(page)) goToPage(page);
+        }}
+      />
 
       {pageColors.definition}
       <Box sx={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-        {!uiHidden && <AnnotationControls tool={annotation.tool} toolModel={annotation.toolModel} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry} onToolChange={annotation.selectTool} onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry} onRefresh={annotation.refresh} />}
-        {!uiHidden && <BookmarkSidebar id={clipPanelId} bookKey={url} armed={clipArmed}
+        {!phone && <AnnotationControls tool={annotation.tool} toolModel={annotation.toolModel} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry} onToolChange={annotation.selectTool} onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry} onRefresh={annotation.refresh} />}
+        {!phone && <BookmarkSidebar id={clipPanelId} bookKey={url} armed={clipArmed}
           toolModel={annotation.toolModel} bookmarks={bookmarks} tools={clips.tools}
           onGoToPage={goToPage} />}
         {clips.dialog}

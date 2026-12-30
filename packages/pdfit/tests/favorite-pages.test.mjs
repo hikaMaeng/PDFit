@@ -106,7 +106,7 @@ test('independent book and account favorites survive concurrent saves and delaye
     await Promise.all([2, 3, 2].map(page => store.setFavoritePage(...key, page, true)));
     await store.setRoboMinimized(...key, true);
     await store.setViewerState(...key, { page: 5, scale: 1, fitMode: 'width', viewMode: 'single',
-      inverted: false, uiHidden: false, scrollTop: 0 });
+      inverted: false, scrollTop: 0 });
     const original = await store.getFavoritePages(...key);
     assert.deepEqual(original.pages.sort(), [2, 3]);
     assert.deepEqual(original.colors, {});

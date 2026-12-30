@@ -7,11 +7,10 @@ export interface ViewerStatePayload {
   fitMode: 'none' | 'width' | 'height';
   viewMode: 'scroll' | 'single' | 'double';
   inverted: boolean;
-  uiHidden: boolean;
   scrollTop: number;
   roboMinimized?: boolean;
 }
-export type ViewerStateReporter = (state: Omit<ViewerStatePayload, 'uiHidden'>, immediate?: boolean) => void | Promise<void>;
+export type ViewerStateReporter = (state: ViewerStatePayload, immediate?: boolean) => void | Promise<void>;
 
 const savingViewerState = new Map<string, Promise<void>>();
 const savingRobo = new Map<string, Promise<void>>();

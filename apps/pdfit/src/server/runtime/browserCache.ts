@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 
 // Only these authenticated representations may enter a private browser cache.
 // Session, settings, error responses and streaming endpoints stay no-store.
-const libraryRead = /^\/api\/(?:folders(?:\/recent-books|\/[^/]+\/files(?:\/[^/]+(?:\/thumbnail)?)?)?|(?:viewer-state|outlines)\/[^/]+\/[^/]+|covers|tags(?:\/.*)?|tag-folders|favorites(?:\/.*)?|book-sharing(?:\/books\/[^/]+(?:\/pdf)?)?|drive\/mounts\/[^/]+\/(?:pdf\/[^/]+|books\/[^/]+\/cover))\/?$/i;
+const libraryRead = /^\/api\/(?:folders(?:\/recent-books|\/[^/]+\/files(?:\/[^/]+\/thumbnail)?)?|(?:viewer-state|outlines)\/[^/]+\/[^/]+|covers|tags(?:\/.*)?|tag-folders|favorites(?:\/.*)?|book-sharing(?:\/books\/[^/]+)?|drive\/mounts\/[^/]+\/books\/[^/]+\/cover)\/?$/i;
 
 export function protectAccountCache(req: Request, res: Response) {
   const eligible = (req.method === 'GET' || req.method === 'HEAD') && libraryRead.test(req.path);

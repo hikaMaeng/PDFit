@@ -395,7 +395,7 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
     case 'library.reading_progress': return get(path('/api/viewer-state'));
     case 'library.set_reading_progress': {
       const saved = record((await get(path('/api/viewer-state'))).data);
-      return send(path('/api/viewer-state'), 'PUT', { scale: 1, fitMode: 'none', viewMode: 'single', inverted: false, uiHidden: false,
+      return send(path('/api/viewer-state'), 'PUT', { scale: 1, fitMode: 'none', viewMode: 'single', inverted: false,
         ...saved, page: page(), scrollTop: 0 }, await revisionFor(book(), signal));
     }
     case 'tags.list': return get('/api/drive/library-tags/summary');

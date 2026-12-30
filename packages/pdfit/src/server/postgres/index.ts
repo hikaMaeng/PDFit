@@ -600,7 +600,7 @@ export class PostgresMetadataStore implements MetadataStore {
 
   async getViewerState(folder: string, filename: string): Promise<ViewerStateRecord | null> {
     const result = await this.db.query(`
-      SELECT page, scale, fit_mode, view_mode, inverted, ui_hidden, scroll_top, robo_minimized
+      SELECT page, scale, fit_mode, view_mode, inverted, scroll_top, robo_minimized
       FROM viewer_state
       WHERE folder = $1 AND filename = $2
     `, [folder, filename]);
@@ -612,7 +612,6 @@ export class PostgresMetadataStore implements MetadataStore {
       fitMode: String(row.fit_mode),
       viewMode: String(row.view_mode),
       inverted: Boolean(row.inverted),
-      uiHidden: Boolean(row.ui_hidden),
       scrollTop: Number(row.scroll_top),
       roboMinimized: Boolean(row.robo_minimized),
     };
@@ -656,9 +655,9 @@ export class PostgresMetadataStore implements MetadataStore {
   async setViewerState(folder: string, filename: string, state: ViewerStateRecord): Promise<void> {
     await bookWrite(this.db, folder, filename, client => client.query(`
       INSERT INTO viewer_state (
-        folder, filename, page, scale, fit_mode, view_mode, inverted, ui_hidden, scroll_top, updated_at
+        folder, filename, page, scale, fit_mode, view_mode, inverted, scroll_top, updated_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, EXTRACT(EPOCH FROM NOW())::BIGINT)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, EXTRACT(EPOCH FROM NOW())::BIGINT)
       ON CONFLICT (folder, filename)
       DO UPDATE SET
         page = EXCLUDED.page,
@@ -666,7 +665,6 @@ export class PostgresMetadataStore implements MetadataStore {
         fit_mode = EXCLUDED.fit_mode,
         view_mode = EXCLUDED.view_mode,
         inverted = EXCLUDED.inverted,
-        ui_hidden = EXCLUDED.ui_hidden,
         scroll_top = EXCLUDED.scroll_top,
         updated_at = EXCLUDED.updated_at
     `, [
@@ -677,7 +675,6 @@ export class PostgresMetadataStore implements MetadataStore {
       state.fitMode,
       state.viewMode,
       state.inverted,
-      state.uiHidden,
       state.scrollTop,
     ]));
   }
@@ -1129,7 +1126,6 @@ export class PostgresMetadataStore implements MetadataStore {
         fit_mode TEXT NOT NULL DEFAULT 'width',
         view_mode TEXT NOT NULL DEFAULT 'scroll',
         inverted BOOLEAN NOT NULL DEFAULT FALSE,
-        ui_hidden BOOLEAN NOT NULL DEFAULT FALSE,
         scroll_top DOUBLE PRECISION NOT NULL DEFAULT 0,
         updated_at BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT,
         PRIMARY KEY (folder, filename)

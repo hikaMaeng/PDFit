@@ -69,13 +69,12 @@ export function createViewerStateRouter(metadataStoreResolver: MetadataStoreReso
   });
 
   router.put('/:folder/:filename', async (req: Request, res: Response) => {
-    const { page, scale, fitMode, viewMode, inverted, uiHidden, scrollTop } = req.body as {
+    const { page, scale, fitMode, viewMode, inverted, scrollTop } = req.body as {
       page?: number;
       scale?: number;
       fitMode?: string;
       viewMode?: string;
       inverted?: boolean;
-      uiHidden?: boolean;
       scrollTop?: number;
     };
 
@@ -102,7 +101,6 @@ export function createViewerStateRouter(metadataStoreResolver: MetadataStoreReso
         fitMode,
         viewMode,
         inverted: Boolean(inverted),
-        uiHidden: Boolean(uiHidden),
         scrollTop: scrollTop ?? 0,
       }, driveFileId(req));
       res.json({ ok: true });

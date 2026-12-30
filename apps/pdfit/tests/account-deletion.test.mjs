@@ -45,7 +45,7 @@ test('Drive disconnect requires an acknowledgement for each grant and never foll
 
 test('deletion clears browser preferences, validators and thumbnails only for the deleted account', async t => {
   const other = ['pdfit.language', 'pdfit.language.account.ab', 'pdfit.read.v1.ab', 'other.account.a'];
-  const keys = () => [...other, 'pdfit.language.account.a', 'pdfit.read.v1.a', 'pdfit-cover-thumbnails-v1.account.a'];
+  const keys = () => [...other, 'pdfit.language.account.a', 'pdfit.read.v1.a', 'pdfit.read.v2.a', 'pdfit-cover-thumbnails-v1.account.a'];
   const storage = () => {
     const data = keys();
     return { data, get length() { return data.length; }, key: i => data[i], removeItem: key => data.splice(data.indexOf(key), 1) };

@@ -4,7 +4,7 @@ import type { splitExternal } from './splitExternal.js';
 
 export async function prepareExternal(url: string, signal: AbortSignal, progress: (value: ChunkProgress) => void) {
   progress({ stage: 'inspecting' });
-  const response = await fetch(url, { cache: 'no-cache', signal: AbortSignal.any([signal, AbortSignal.timeout(900_000)]) });
+  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(900_000)]) });
   if (!response.ok) throw chunkError(response.status, 'external');
   const blob = await response.blob();
   signal.throwIfAborted();

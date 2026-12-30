@@ -123,7 +123,7 @@ export const actionCatalog: ActionSpec[] = [
   action('viewer.configure', '보기 설정', 'Change display layout, fit, zoom, deskew, colors, continuous mode or canvas positioning.', 'viewer', {
     zoom: number(25, 800), zoomStep: choices('in', 'out'), fit: choices('width', 'height', 'page'), layout: choices('single', 'double'),
     continuous: boolean, coverAlone: boolean, deskew: boolean, invert: boolean, brightness: number(-1, 1), contrast: number(0, 2), saturation: number(0, 2),
-    background: color, canvas: choices('left', 'right', 'reset', 'enable', 'disable'), panX: number(-2, 2), panY: number(-2, 2), imagePreset:choices('reset','night','grayscale','high-contrast'), fullscreen:boolean,
+    background: color, canvas: choices('left', 'right', 'reset', 'enable', 'disable'), panX: number(-2, 2), panY: number(-2, 2), imagePreset:choices('reset','night','grayscale','high-contrast'),
   }, [], viewerOnly),
   action('viewer.open', '뷰어 패널 열기', 'Open a visible panel in the current PDF reader.', 'viewer', { panel:viewerPanel, page, query: string(), scope: choices('outline', 'page-ocr', 'book-comment', 'clip-ocr', 'clip-memo', 'semantic') }, ['panel'], viewerOnly),
   action('viewer.panel', '뷰어 패널 상태·종료·갱신', 'Inspect, close or refresh the specified actual reader panel.', 'viewer', { panel:viewerPanel, operation:choices('close','refresh','state') }, ['panel','operation'], viewerOnly),

@@ -34,7 +34,7 @@ test('rename, reopen and delete a 21 page book with one live stream and a preser
   const scheduler = new TaskScheduler({intervalMs:90000,periodic:false,concurrency:1});
   const filesystem = createFilesystemService(root,a.folder,undefined,true);
   const ops = createLibraryFileOperations(store.libraryFileOperations,filesystem,
-    {mutateIndex:fn=>fn(),bus:new EventEmitter()},scheduler,undefined,undefined,undefined,true,()=>chunks.reconcile());
+    {mutateIndex:fn=>fn(),bus:new EventEmitter()},scheduler,undefined,undefined,true,()=>chunks.reconcile());
   const chunks = createChunkService({filesystem,scheduler,catalog,cacheRoot,fileOperations:ops});
   t.after(async()=>{chunks.close();await scheduler.stop()});
   const doc = await PDFDocument.create();

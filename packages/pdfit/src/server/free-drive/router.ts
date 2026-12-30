@@ -11,7 +11,6 @@ import {
   FREE_DRIVE_BOOK_ROUTE, FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_COVER_OVERRIDE_SUFFIX, FREE_DRIVE_LIBRARY_TAGS_PATH, FREE_DRIVE_PATH, driveIdPattern, freeDriveMountedFolders, parseDriveAccess, parseDriveBookChange, parseDriveBookCollection, parseDriveClaim, parseDriveMountInput,
   parseDrivePairing, secretPattern, uuidPattern, type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
-import { matchesReadTag } from '../routes/cachedPdf.js';
 import { parsePdfitByteRange } from '../routes/byteRange.js';
 import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import { createFreeDriveStore, type Grant, type MountedFolder } from './store.js';
@@ -438,7 +437,6 @@ export async function createPdfitFreeDriveRouter(
     const { entry: file, checksum } = await checkFile();
     const size = file.size!;
     const tag = checksum && /^[a-f0-9]{64}$/i.test(checksum) ? '"' + checksum + '"' : undefined;
-    if (tag && matchesReadTag(req, tag)) { res.status(304).set('ETag', tag).end(); return; }
     const ifRange = req.get('If-Range');
     const header = !ifRange || ifRange === tag ? req.get('range') : undefined;
     const range = header ? parsePdfitByteRange(header, size) : null;

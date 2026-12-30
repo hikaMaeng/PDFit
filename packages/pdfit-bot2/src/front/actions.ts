@@ -524,7 +524,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       // The reader saves over anything written under its open book, so move the reader instead.
       if (sameBook(book(), context.book)) return runAction({ ...command, action: 'viewer.navigate', args: { page: page() } }, context, host, signal);
       const saved = record((await get(path('/api/viewer-state'))).data);
-      return send(path('/api/viewer-state'), 'PUT', { scale: 1, fitMode: 'none', viewMode: 'single', inverted: false, uiHidden: false, ...saved, page: page(), scrollTop: 0 }, await revision());
+      return send(path('/api/viewer-state'), 'PUT', { scale: 1, fitMode: 'none', viewMode: 'single', inverted: false, ...saved, page: page(), scrollTop: 0 }, await revision());
     }
     case 'tags.list': return get('/api/drive/library-tags/summary');
     case 'tags.index': return get('/api/drive/library-tags/index');

@@ -1,61 +1,95 @@
-import type { ReactNode } from 'react';
-import { Box, IconButton, Tooltip, Typography } from '@mui/material';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { alpha, Box, ClickAwayListener, IconButton, Tooltip, Typography, useMediaQuery } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
-import FullscreenIcon from '@mui/icons-material/Fullscreen';
-import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
+import MenuIcon from '@mui/icons-material/Menu';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { VIEWER_FULLSCREEN_ENTER_BUTTON, VIEWER_FULLSCREEN_EXIT_BUTTON } from './resource.js';
+import { toolbarLabels } from './resource.js';
 
-export default function ViewerDocumentHeader({ folder, filename, onBack, fullscreen, onToggleFullscreen, progressRef, tags, children }: {
+export function usePhoneViewer() {
+  const compact = useMediaQuery('(max-width: 719.95px), (max-width: 959.95px) and (max-height: 499.95px)');
+  const ipad = typeof navigator !== 'undefined' && (/iPad/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  return compact && !ipad;
+}
+
+// Keep the controls in the reader's React tree while rendering them beside the title.
+export const ViewerToolbarTarget = createContext<RefObject<HTMLDivElement> | null>(null);
+
+export function ViewerMain({ children }: { children: ReactNode }) {
+  const target = useRef<HTMLDivElement>(null);
+  return <ViewerToolbarTarget.Provider value={target}>
+    <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100vh',
+      '@supports (height: 100dvh)': { height: '100dvh' }, minHeight: 0, overflow: 'hidden' }}>
+      {children}
+    </Box>
+  </ViewerToolbarTarget.Provider>;
+}
+
+export default function ViewerDocumentHeader({ folder, filename, onBack, progressRef, tags, children }: {
   folder: string;
   filename: string;
   onBack: () => void;
-  fullscreen: boolean;
-  onToggleFullscreen: () => void;
   progressRef: (host: HTMLDivElement | null) => void;
   tags?: ReactNode;
   children?: ReactNode;
 }) {
   const { t } = usePdfitI18n();
-  const fullscreenLabel = t(fullscreen ? VIEWER_FULLSCREEN_EXIT_BUTTON : VIEWER_FULLSCREEN_ENTER_BUTTON);
-  return <Box component="header" dir="ltr" role={fullscreen ? 'presentation' : undefined} sx={fullscreen ? { display: 'contents' } : {
-    display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1.5 }, px: { xs: 1, sm: 2 },
-    height: 25, boxSizing: 'border-box',
-    '& > .MuiIconButton-root': { width: 28, height: 24, p: 0 },
-    '& > .MuiButton-root': { height: 24, py: 0 },
-    bgcolor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}>
-    {!fullscreen && <>
-      <Tooltip title={t('backToList')} arrow>
-        <IconButton size="small" aria-label={t('backToList')} onClick={onBack}><ArrowBackIcon fontSize="small" /></IconButton>
-      </Tooltip>
-      <FolderOpenIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
-      <Typography component="button" type="button" variant="caption" color="text.secondary" dir="auto" noWrap translate="no" onClick={onBack}
-        sx={{ minWidth: 0, p: 0, border: 0, bgcolor: 'transparent', cursor: 'pointer', '&:hover': { color: 'primary.main' } }}>
-        {folder}
-      </Typography>
-      <Typography variant="caption" color="text.disabled" aria-hidden="true">/</Typography>
-      <Typography component="h1" variant="body2" fontWeight={600} dir="auto" noWrap translate="no" title={filename}
-        sx={{ minWidth: 0, maxWidth: { xs: '34vw', md: '42vw' } }}>{filename}</Typography>
-      {tags}
-      <Box sx={{ flex: 1 }} />
-      <Box ref={progressRef} data-testid="viewer-header-progress" sx={{
-        display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1,
-        flex: '0 1 min(24vw, 380px)', minWidth: 0, overflow: 'hidden', containerType: 'inline-size',
-        '&:empty': { display: 'none' },
-        '@container (width < 180px)': { '& [role="status"]': { display: 'none' } },
-        '@container (width < 100px)': { '& [data-testid="viewer-load-progress"]': { display: 'none' } },
-      }} />
-      {children}
-    </>}
-    <Tooltip title={fullscreenLabel} arrow>
-      <IconButton size="small" aria-label={fullscreenLabel} onClick={onToggleFullscreen}
-        sx={fullscreen ? (theme) => ({
-          position: 'fixed', top: theme.spacing(1), right: theme.spacing(2), zIndex: 30, bgcolor: 'background.paper', boxShadow: 2,
-          '&:hover': { bgcolor: 'background.paper', boxShadow: 4 },
-        }) : { alignSelf: 'flex-start', flexShrink: 0 }}>
-        {fullscreen ? <FullscreenExitIcon fontSize="small" /> : <FullscreenIcon fontSize="small" />}
-      </IconButton>
-    </Tooltip>
-  </Box>;
+  const target = useContext(ViewerToolbarTarget);
+  const phone = usePhoneViewer();
+  const [open, setOpen] = useState(false);
+  const menuId = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (!phone) setOpen(false); }, [phone]);
+
+  return <ClickAwayListener onClickAway={() => setOpen(false)}>
+    <Box component="header" dir="ltr" onKeyDown={event => {
+      if (open && event.key === 'Escape') { setOpen(false); toggle.current?.focus(); }
+    }} sx={phone ? {
+      position: 'fixed', right: 'max(8px, env(safe-area-inset-right))', top: 'max(8px, env(safe-area-inset-top))',
+      zIndex: 30, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 0.5,
+    } : { flexShrink: 0, position: 'relative', zIndex: 10 }}>
+      {phone && <IconButton ref={toggle} aria-label={open ? t('close') : t('openMenu')} aria-expanded={open}
+        aria-controls={menuId} onClick={() => setOpen(value => !value)}
+        sx={{ width: 44, height: 44, bgcolor: theme => alpha(theme.palette.background.paper, 0.72),
+          color: 'text.primary', boxShadow: 1, '@media (hover: hover)': { '&:hover': { bgcolor: 'background.paper' } } }}>
+        <MenuIcon />
+      </IconButton>}
+      <Box id={menuId} role="toolbar" aria-label={toolbarLabels.controls} sx={{
+        display: phone && !open ? 'none' : 'grid', alignItems: 'center', bgcolor: 'background.paper',
+        borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, md: 2 },
+        ...(phone ? { width: 'min(360px, calc(100vw - 16px))', maxHeight: 'calc(100dvh - 72px)',
+          overflowY: 'auto', boxSizing: 'border-box', borderRadius: 1, boxShadow: 4, py: 1 }
+          : { gridTemplateColumns: 'minmax(min(23%, 220px), 1fr) minmax(0, max-content)', columnGap: 1 }),
+      }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, md: 1.5 }, minWidth: 0,
+          overflow: 'hidden', height: phone ? 40 : 24,
+          '& > .MuiIconButton-root': { width: 28, height: 24, p: 0 },
+          '& > .MuiButton-root': { height: 24, py: 0 },
+        }}>
+          <Tooltip title={t('backToList')} arrow>
+            <IconButton size="small" aria-label={t('backToList')} onClick={onBack}><ArrowBackIcon fontSize="small" /></IconButton>
+          </Tooltip>
+          <FolderOpenIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
+          <Typography component="button" type="button" variant="caption" color="text.secondary" dir="auto" noWrap translate="no" onClick={onBack}
+            sx={{ minWidth: 0, p: 0, border: 0, bgcolor: 'transparent', cursor: 'pointer', '&:hover': { color: 'primary.main' } }}>
+            {folder}
+          </Typography>
+          <Typography variant="caption" color="text.disabled" aria-hidden="true">/</Typography>
+          <Typography component="h1" variant="body2" fontWeight={600} dir="auto" noWrap translate="no" title={filename}
+            sx={{ minWidth: 0, maxWidth: { xs: '34vw', md: '42vw' } }}>{filename}</Typography>
+          {tags}
+          <Box sx={{ flex: 1 }} />
+          <Box ref={progressRef} data-testid="viewer-header-progress" sx={{
+            display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1,
+            flex: '0 1 min(24vw, 380px)', minWidth: 0, overflow: 'hidden', containerType: 'inline-size',
+            '&:empty': { display: 'none' },
+            '@container (width < 100px)': { '& [data-testid="viewer-load-progress"]': { display: 'none' } },
+          }} />
+          {children}
+        </Box>
+        <Box ref={target} sx={{ display: 'contents' }} />
+      </Box>
+    </Box>
+  </ClickAwayListener>;
 }

@@ -110,7 +110,7 @@ test('the saved place is the one the viewer keeps', async () => {
     assert.equal(set.status, 'done');
     assert.deepEqual(sent.map(([method]) => method), ['GET', 'GET', 'PUT']);
     // The view settings stay; only the page changes, and the old scroll offset must not override it.
-    assert.deepEqual(sent[2][1], { page: 40, scale: 2, fitMode: 'none', viewMode: 'scroll', inverted: false, uiHidden: false, scrollTop: 0 });
+    assert.deepEqual(sent[2][1], { page: 40, scale: 2, fitMode: 'none', viewMode: 'scroll', inverted: false, scrollTop: 0 });
   }, answer);
 });
 

@@ -204,10 +204,9 @@ for the line controls and cache colors.
 
 ## Viewer toolbar
 
-The viewer toolbar orders page navigation before single-page and two-page layout,
-then the independent continuous-scroll toggle, fit-width and fit-height actions,
-and zoom controls. Enter a number in the zoom percentage field to apply an exact
-scale. Fit actions apply immediately.
+The title bar groups the tools on the right. The slider and page number field sit below it. On phones the upper-right menu contains the title and tools. Swipe to change pages. The slider and left toolbar are hidden.
+
+Open **Display** to choose one or two pages, switch continuous scrolling on or off, fit the page to the width or height, or enter a zoom percentage.
 
 Select **Move canvas** on the left toolbar, then drag the PDF in any direction.
 The buttons that appear beside it reset the position or align the outer edge

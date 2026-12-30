@@ -54,7 +54,7 @@ test('the librarian reads the shelf, and tag folders keep the order the user gav
       ('AI','복사본.pdf',0,999,$1,'어텐션 지난 파일')`, [modified]);
 
     // The place the reader saves is what the librarian reports.
-    await store.setViewerState('AI', '복사본.pdf', { page: 9, scale: 1, fitMode: 'none', viewMode: 'single', inverted: false, uiHidden: false, scrollTop: 0 });
+    await store.setViewerState('AI', '복사본.pdf', { page: 9, scale: 1, fitMode: 'none', viewMode: 'single', inverted: false, scrollTop: 0 });
     const catalog = createLibrarianCatalog(pool, () => store.listTagFolders());
     assert.deepEqual((await catalog.select({ reading: 'reading' })).books.map(book => [book.filename, book.page]), [['복사본.pdf', 9]]);
     const status = await catalog.status();

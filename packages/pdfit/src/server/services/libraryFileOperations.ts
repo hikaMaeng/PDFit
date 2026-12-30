@@ -1,7 +1,6 @@
 import { pdfitBackgroundTasksEnabled } from '../tasks/backgroundTasks.js';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import type { PdfFileCache } from './pdfFileCache.js';
 import type { LibraryFileOperation, LibraryFileOperationResult, LibraryFileOperationStore, LibraryFileRef } from '../../shared/libraryFileOperations.js';
 import type { CoverOverrideRecord, CoverOverrideStore } from '../covers/coverOverrideStore.js';
 import { INTERACTIVE_TASK_PRIORITY } from '../tasks/taskProtocol.js';
@@ -65,12 +64,11 @@ export function createLibraryFileOperations(
   watcher: WatcherController,
   scheduler: TaskSchedulerPort,
   covers?: CoverOverrideStore,
-  cache?: PdfFileCache,
   onPhysicalSourceChange?: () => void,
   deferPathChecks = false,
   afterSettlement?: () => Promise<void>,
 ) {
-  const cacheKey = ({ folder, filename }: LibraryFileRef) => filesystem.getFilePath(folder, filename);
+  const filePath = ({ folder, filename }: LibraryFileRef) => filesystem.getFilePath(folder, filename);
   const checkLocalPath = filesystem.checkLocalPath;
   const checkPaths = async (targets: string[], timeoutMs?: number): Promise<void> => {
     if (!checkLocalPath) return;
@@ -110,13 +108,7 @@ export function createLibraryFileOperations(
           throw error;
         }
       }
-      await watcher.mutateIndex(async () => {
-        await store.finish(payload, outcome.result);
-        if (payload.destination && outcome.result.status !== 'applied') {
-          if (outcome.result.status === 'restore') cache?.relocate(cacheKey(payload.destination), cacheKey(payload.source));
-          else await cache?.invalidate(cacheKey(payload.destination));
-        }
-      });
+      await watcher.mutateIndex(() => store.finish(payload, outcome.result));
       await afterSettlement?.().catch(error => console.warn('[library-file-operation] Cleanup deferred', error.name));
       if (covers) watcher.bus.emit('change', 'covers-changed');
       if (outcome.result.status !== 'applied') {
@@ -137,15 +129,12 @@ export function createLibraryFileOperations(
         await recover?.(source);
         if (destination && (source.folder !== destination.folder || source.filename !== destination.filename)) await recover?.(destination);
         try {
-          if (!deferPathChecks) await checkPaths(destination ? [cacheKey(source), cacheKey(destination)] : [cacheKey(source)]);
+          if (!deferPathChecks) await checkPaths(destination ? [filePath(source), filePath(destination)] : [filePath(source)]);
         } catch (error) {
           if (!isMissingLibraryPath(error)) throw error;
           throw new LibraryFileOperationError(404, 'File path is unavailable.');
         }
-        const queued = await store.enqueue(source, destination);
-        if (!destination) await cache?.invalidate(cacheKey(source));
-        else if (queued.operation) cache?.relocate(cacheKey(source), cacheKey(destination));
-        return queued;
+        return store.enqueue(source, destination);
       });
       if (result.operation) {
         if (covers) watcher.bus.emit('change', 'covers-changed');
@@ -189,7 +178,7 @@ export function createLibraryFileOperations(
       return [...records.values()];
     },
     async readablePath(ref: LibraryFileRef, timeoutMs?: number): Promise<string> {
-      const operation = await (cache && store.findForRead ? store.findForRead(ref) : store.findDestination(ref));
+      const operation = await (store.findForRead ? store.findForRead(ref) : store.findDestination(ref));
       if (operation && !operation.destination) throw new LibraryFileOperationError(404, 'File not found.');
       const direct = filesystem.getFilePath(ref.folder, ref.filename);
       if (!operation) {

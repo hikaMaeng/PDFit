@@ -1,8 +1,7 @@
 // Cache Storage never authorizes a read. Even a warm hit requires a live
 // matching 304, including after a tab has been restored or a share revoked.
-const prefix = 'pdfit.read.v1.';
+const prefix = 'pdfit.read.v2.';
 const budgets = {
-  pdf: { count: 2, bytes: 192 * 1024 * 1024 },
   image: { count: 256, bytes: 1024 * 1024 },
   list: { count: 48, bytes: 256 * 1024 },
 };
@@ -23,7 +22,6 @@ function classify(request, url) {
         .some(name => request.headers.has(name))) return;
   const path = url.pathname;
   if (/^\/api\/(?:folders\/[^/]+\/files\/[^/]+\/thumbnail|drive\/mounts\/[^/]+\/books\/[^/]+\/cover)$/.test(path)) return 'image';
-  if (/^\/api\/(?:folders\/[^/]+\/files\/[^/]+|book-sharing\/books\/[^/]+\/pdf|drive\/mounts\/[^/]+\/pdf\/[^/]+)$/.test(path)) return 'pdf';
   if (/^\/api\/(?:folders(?:\/recent-books|\/[^/]+\/files)?|(?:viewer-state|outlines)\/[^/]+\/[^/]+|covers|tags(?:\/.*)?|tag-folders|favorites(?:\/.*)?|book-sharing)\/?$/.test(path)) return 'list';
 }
 
@@ -60,10 +58,7 @@ async function validated(event, account, kind) {
   const { cache, key, entry } = await lookup;
   if (response.status === 304) {
     if (generation === epoch && tag && entry?.headers.get('ETag') === tag && response.headers.get('ETag') === tag) {
-      if (kind !== 'pdf' || !entry.headers.has('X-Pdfit-Cache')) return entry;
-      const validatedHeaders = new Headers(entry.headers);
-      validatedHeaders.delete('X-Pdfit-Cache');
-      return new Response(entry.body, { headers: validatedHeaders });
+      return entry;
     }
     // The browser may evict bytes independently from the validator hints.
     response = await send();
@@ -71,7 +66,7 @@ async function validated(event, account, kind) {
   if (!cache || generation !== epoch) return response;
   const size = Number(response.headers.get('Content-Length'));
   const type = response.headers.get('Content-Type') || '';
-  const expected = kind === 'pdf' ? 'application/pdf' : kind === 'image' ? 'image/' : 'application/json';
+  const expected = kind === 'image' ? 'image/' : 'application/json';
   if (response.status === 200 && type.startsWith(expected) && size > 0 && size <= budgets[kind].bytes &&
       validTag.test(response.headers.get('ETag') || '') && response.headers.get('Cache-Control')?.includes('must-revalidate')) {
     event.waitUntil(store(cache, key, response.clone(), kind, generation).catch(() => {}));

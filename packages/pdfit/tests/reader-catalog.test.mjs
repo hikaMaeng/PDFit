@@ -44,7 +44,7 @@ test('an offline library supports metadata, OCR edits, remapping and deletion', 
     },
   });
   const edits = createPageEditCoordinator({ volume: { run: offline }, getFilePath: offline },
-    store.pageEditJournal, () => ocr, offline, undefined, catalog);
+    store.pageEditJournal, () => ocr, offline, catalog);
   const folder = 'Books', filename = 'example.pdf';
   const book = { folder, filename };
   const modified_at = new Date(1700000000000).toISOString();
@@ -57,7 +57,7 @@ test('an offline library supports metadata, OCR edits, remapping and deletion', 
     ...filesystem, listFolders: offline, listChildFolderNames: offline, volume: { run: offline },
   }, offline, undefined, () => store.listFolderBookCounts(), () => store.listFolderColors(),
   undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-  edits, { trackRead: offline }, undefined, undefined, undefined, catalog));
+  edits, undefined, undefined, undefined, catalog));
   const server = app.listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
@@ -66,10 +66,8 @@ test('an offline library supports metadata, OCR edits, remapping and deletion', 
   const head = await fetch(url, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(head.headers.get('Content-Length'), '800');
-  const tag = head.headers.get('ETag');
-  assert.ok(tag);
-  assert.equal((await fetch(url, { headers: { 'If-None-Match': tag } })).status, 304);
-  assert.equal((await fetch(url + 'stale', { headers: { 'If-None-Match': tag } })).status, 409);
+  assert.match(head.headers.get('Cache-Control'), /no-store/);
+  assert.equal((await fetch(url + 'stale', { method: 'HEAD' })).status, 409);
   assert.equal((await fetch(base + '/refresh', { method: 'POST' }).then(r => r.json()))[0].pdfCount, 1);
   await store.savePageOcrText(folder, filename, stamp, 40, 'Cinema Studio');
   const original = await edits.write(book, revision, () => ocr.getCachedPage(folder, filename, 40));

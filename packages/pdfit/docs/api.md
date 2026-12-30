@@ -90,7 +90,7 @@ logging, health, static service/viewer entries, and API fallback.
 progress, tags, viewer-state, bookmarks, and SSE routes. The resolver may
 return an account-scoped `MetadataStore` for each request.
 
-`parsePdfitByteRange` validates a single HTTP range for local files, cached PDFs, and Drive content.
+`parsePdfitByteRange` validates a single HTTP range for local files and Drive content.
 
 ## PostgreSQL
 

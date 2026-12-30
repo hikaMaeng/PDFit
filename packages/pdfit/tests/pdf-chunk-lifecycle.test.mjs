@@ -154,7 +154,7 @@ test('chunk editing moves the PG map before publication and preserves the reader
     chunks = createChunkService({ catalog, filesystem, scheduler, cacheRoot: path.join(root, '__chunk') });
     const events = [];
     const coordinator = createPageEditCoordinator(filesystem, store.pageEditJournal, () => undefined,
-      event => events.push(event), undefined, catalog);
+      event => events.push(event), catalog);
     // Hold only the publication guard. The real workers and scheduler still execute.
     let publication;
     coordinator.bindWriteback(scheduler, async (_, action) => { await publication; return action(); });

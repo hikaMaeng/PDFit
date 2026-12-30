@@ -3,7 +3,7 @@ import {
   parseShareBooks, parseSharedBookProgress, sharingId, SHARE_OUTGOING, SHARE_RECIPIENTS, type ReceivedBooks, type ShareRecipients,
   type ShareBooksResponse, type SharedBook, type SharedBookProgress,
 } from '@pdfit/pdfit/common/protocol/book-sharing';
-import { matchesReadTag, type createPdfitCommonRouterAssembly } from '@pdfit/pdfit/server';
+import type { createPdfitCommonRouterAssembly } from '@pdfit/pdfit/server';
 import type { AccountScope } from '../accounts/index.js';
 import { BookSharingError, fingerprintPdf, publishStagedPdf, removeStagedPdf, sharedPdfPath } from './files.js';
 import { readSharedProgress, saveSharedProgress, selectShareBooks, type BookShareStore, type ShareMaterial } from './store.js';
@@ -122,12 +122,10 @@ export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store
   }));
   router.get('/books/:id/pdf', route(async (req, res) => {
     const book = await authorized(req.params.id, req.query.version);
-    const tag = '"' + book.digest + '"';
-    res.set('ETag', tag).set('X-Content-Type-Options', 'nosniff');
-    if (!req.get('If-Match') && matchesReadTag(req, tag)) { res.status(304).end(); return; }
+    res.set('Cache-Control', 'private, no-store').set('X-Content-Type-Options', 'nosniff');
     res.type('application/pdf');
     await new Promise<void>((resolve, reject) => {
-      res.sendFile(sharedPdfPath(root, book.digest), { cacheControl: false, lastModified: false }, (error) => {
+      res.sendFile(sharedPdfPath(root, book.digest), { cacheControl: false, lastModified: false, etag: false }, (error) => {
         if (!error) resolve();
         else if (res.headersSent) { res.destroy(); resolve(); }
         else if ('status' in error && error.status === 404) reject(new BookSharingError(404, 'BOOK_UNAVAILABLE'));

@@ -55,13 +55,14 @@ test('account lists validate privately and settings and denials stay no-store', 
   assert.match(rejected.headers.get('Cache-Control'), /no-store/);
 });
 
-test('shared PDF checks the grant and version before accepting a digest', async t => {
+test('shared PDF checks the grant and version on every read', async t => {
   const f = await fixture(t);
   const url = '/api/book-sharing/books/12345678-1234-4321-8123-123456789abc/pdf';
   const first = await f.get(url);
   assert.equal(first.status, 200);
-  const tag = first.headers.get('ETag');
-  assert.equal((await f.get(url, tag)).status, 304);
+  assert.match(first.headers.get('Cache-Control'), /no-store/);
+  const tag = '"old"';
+  assert.equal((await f.get(url, tag)).status, 200);
   assert.equal((await f.get(url, undefined, { Range: 'bytes=1-3' })).status, 206);
   assert.equal((await f.get(url + '?version=v0', tag)).status, 409);
   f.revoke();
@@ -97,12 +98,12 @@ async function workerFixture() {
       if (state === 'offline') throw Error('offline');
       if (state === 'denied') return new Response(null, { status: 403 });
       const headers = { ETag: '"' + state + '"', 'Cache-Control': 'private, no-cache, must-revalidate',
-        'Content-Type': 'application/pdf', 'Content-Length': '2' };
+        'Content-Type': 'application/json', 'Content-Length': '2' };
       if (tag === headers.ETag) return new Response(null, { status: 304, headers });
       return new Response(state, { headers });
     },
   });
-  async function get(account = 'test', headers = {}, url = '/api/folders/Library/files/book.pdf') {
+  async function get(account = 'test', headers = {}, url = '/api/tags') {
     const request = new Request(origin + url, { headers: { 'X-Pdfit-Account': account, ...headers } });
     const waits = [];
     let response;
@@ -139,7 +140,10 @@ test('an evicted body needs an unconditional retry and ranges bypass the worker'
   assert.deepEqual(f.calls, ['"v1"', null]);
   assert.equal(await f.get('test', { Range: 'bytes=0-3' }), undefined);
   assert.equal(await f.get('test', {}, '/api/auth/get-session'), undefined);
-  assert.equal(await f.get('test', {}, '/api/folders/Library/files/book.pdf?download=1'), undefined);
+  for (const url of ['/api/folders/Library/files/book.pdf', '/api/folders/Library/files/book.pdf?download=1',
+    '/api/book-sharing/books/id/pdf', '/api/drive/mounts/id/pdf/book']) {
+    assert.equal(await f.get('test', {}, url), undefined);
+  }
 });
 
 test('validator hints survive a tab reset, stay bounded and clear on logout', async t => {
@@ -158,13 +162,14 @@ test('validator hints survive a tab reset, stay bounded and clear on logout', as
   t.after(() => { delete globalThis.window; delete navigator.serviceWorker; });
   const account = startReadCache('test');
   // No Promise for unvalidated reads. Awaiting even a resolved Promise defers the real fetch.
-  for (const path of ['/api/ocr/page?pageIndex=102', '/api/book-index/AI/file']) {
+  for (const path of ['/api/ocr/page?pageIndex=102', '/api/book-index/AI/file', '/api/folders/Library/files/book.pdf',
+    '/api/book-sharing/books/id/pdf', '/api/drive/mounts/id/pdf/book']) {
     assert.equal(account.hint(new Request('https://reader.test' + path), new Headers()), undefined);
   }
-  const request = i => new Request('https://reader.test/api/folders/Books/files/private-' + i + '.pdf');
+  const request = i => new Request('https://reader.test/api/viewer-state/Books/private-' + i + '.pdf');
   for (let i = 0; i < 140; ++i) {
     const save = await account.hint(request(i), new Headers());
-    save(new Response('pdf', { headers: { ETag: '"' + i + '"', 'Content-Type': 'application/pdf',
+    save(new Response('{} ', { headers: { ETag: '"' + i + '"', 'Content-Type': 'application/json',
       'Content-Length': '3', 'Cache-Control': 'private, no-cache, must-revalidate' } }));
   }
   for (const [tier, limit] of [[sessionStorage, 32], [localStorage, 128]]) {

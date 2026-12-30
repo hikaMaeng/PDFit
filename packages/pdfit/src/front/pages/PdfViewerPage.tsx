@@ -27,7 +27,7 @@ import { ViewerPanelSlot } from '../components/viewer-popup/ViewerPanelSlot.js';
 import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import PageOcrDialog from '../components/PageOcrDialog.js';
 import { PageOcrToolbarButton, ViewerCommentsButton, ViewerDownloadButton, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
-import ViewerDocumentHeader from '../components/ViewerToolbar/ViewerDocumentHeader.js';
+import ViewerDocumentHeader, { ViewerMain } from '../components/ViewerToolbar/ViewerDocumentHeader.js';
 import { ViewerIndexBookContext } from '../components/book-index/context.js';
 import { pageTranslationModel } from '../model/page-translation/index.js';
 import { PAGE_TRANSLATION_CHANGE_EVENT, parseTranslationChange } from '../../common/protocol/page-translation/index.js';
@@ -107,10 +107,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   folderName: string; fileName: string; requestedPage: number; requestedDriveFileId: string | null; sample: boolean;
 }) {
   const { t, ui } = usePdfitI18n();
-  const [fullscreen, setFullscreen] = useState(false);
   const [progressHost, setProgressHost] = useState<HTMLDivElement | null>(null);
-  const fullscreenRef = useRef(fullscreen);
-  fullscreenRef.current = fullscreen;
   const [assistantLauncher, setAssistantLauncher] = useState<HTMLElement | null>(null);
   const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
   const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled, studyComicEnabled, AssistantExtension } = usePdfitFrontConfig();
@@ -403,8 +400,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   }, [driveFileId, fileName, folderName, sample]);
 
   const handleStateChange = useCallback(
-    (state: Omit<ViewerStatePayload, 'uiHidden'>, immediate?: boolean) => {
-      const next = { ...state, uiHidden: false };
+    (next: ViewerStatePayload, immediate?: boolean) => {
       latestViewerStateRef.current = next;
       // Pixel offsets vary by viewport. Scrolling within a page must not re-save a stale page.
       return reportState({ ...next, scrollTop: 0 }, immediate);
@@ -507,8 +503,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const assistantViewer = useMemo(() => AssistantExtension && !pendingUpload ? {
     book: commentsBook,
     access: sample ? 'sample' as const : 'local' as const,
-    fullscreen: () => fullscreenRef.current,
-    setFullscreen: (value: boolean) => { setFullscreen(value); },
     captureClip: !sample ? async (capture: PdfGpuCaptureResult, update: UpdateBookmarkRequest) => {
       let saved: import('../../common/protocol/bookmarks/index.js').BookmarkRecord | undefined;
       const operation = createBookmarkOptimistically(folderName, fileName, { pageIndex: capture.pageIndex, rect: capture.rect,
@@ -615,11 +609,9 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const pageOcrAction = usePageCommands(ocrButtons);
 
   return <ViewerBookSearchContext.Provider value={bookSearch}>
-    <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, minHeight: 0, overflow: 'hidden' }}>
-
+    <ViewerMain>
       <ViewerDocumentHeader folder={folderName} filename={fileName} onBack={returnToFolder}
         progressRef={setProgressHost}
-        fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen((current) => !current)}
         tags={viewerTags.length > 0 ? (
             <Box data-testid="viewer-header-tags" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0, maxWidth: { xs: '32vw', md: '38vw' }, overflow: 'hidden' }}>
               {viewerTags.map((tag) => <TagChip key={tag} tag={tag} color={viewerTagColors[tag]} compact plain />)}
@@ -659,7 +651,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
           ) : null}
       </ViewerDocumentHeader>
 
-      {!fullscreen && (pendingUpload || !stateLoaded) && <ViewerToolbarFrame><ViewerDownloadButton onDownload={exportPanel.open} />{documentActions()}{localOcr && pageOcrAction()}</ViewerToolbarFrame>}
+      {(pendingUpload || !stateLoaded) && <ViewerToolbarFrame>{documentActions()}{localOcr && pageOcrAction()}<ViewerDownloadButton onDownload={exportPanel.open} /></ViewerToolbarFrame>}
 
       <ViewerPanelSlot panel={exportPanel}>{open =>
         <DocumentExportDialog open={open} folder={folderName} filename={fileName} driveFileId={driveFileId}
@@ -717,7 +709,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             onColorAdjustmentsChange={sessionModel.setColorAdjustments}
             pageRequest={pageRequest}
             onStateChange={handleStateChange}
-            uiHidden={fullscreen}
             bookmarks={bookmarks}
             onBookmarkRefresh={refreshBookmarks}
             onBookmarkCaptured={handleBookmarkCaptured}
@@ -742,6 +733,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
         </Box>
       )}
       {AssistantExtension && !pendingUpload && <AssistantExtension host={assistantHost} surface="viewer" launcher={assistantLauncher} />}
-    </Box>
+    </ViewerMain>
   </ViewerBookSearchContext.Provider>;
 }

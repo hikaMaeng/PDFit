@@ -41,7 +41,7 @@ test('Robo visibility belongs to one account and book and survives independent p
   const { store } = await setup(t);
   const { store: other } = await setup(t);
   const a = [bookA.folder, bookA.filename];
-  const position = { page: 9, scale: 1.5, fitMode: 'none', viewMode: 'single', inverted: true, uiHidden: true, scrollTop: 42 };
+  const position = { page: 9, scale: 1.5, fitMode: 'none', viewMode: 'single', inverted: true, scrollTop: 42 };
   await other.setViewerState(...a, position);
   await store.setRoboMinimized(...a, true);
   assert.equal((await store.getViewerState(...a)).roboMinimized, true);

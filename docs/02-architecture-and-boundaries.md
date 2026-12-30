@@ -4,7 +4,7 @@
 
 `packages/pdfit` exports client service/viewer entries, the common server bootstrap, PostgreSQL metadata, and shared types. It owns the common route factories and WebGPU/PDFium viewer implementation.
 
-The filesystem, PDF cache, and Drive adapter use the same HTTP byte-range parser.
+The filesystem and Drive adapter use the same HTTP byte-range parser.
 
 ## Bot2 package
 
