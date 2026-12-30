@@ -28,7 +28,7 @@ const SliderIcons = memo(function SliderIcons({ indicators, pageCount, coverAlon
     clip: clipPages, sticker: stickerPages, comment: commentPages, annotation: drawingPages,
   }, pageCount, coverAlone, width), [clipPages, stickerPages, commentPages, drawingPages, pageCount, coverAlone, width]);
   return <svg ref={rail} width="100%" height="24" style={{ position: 'absolute', top: '50%', left: 0,
-    transform: 'translateY(-50%)', overflow: 'visible' }}>
+    transform: 'translateY(-50%)', overflow: 'visible', zIndex: 3, filter: 'drop-shadow(0 0 0.5px #0009)' }}>
     {width > 0 && icons.map(({ page, kind, x, target, above }) => {
       return <g key={page + kind} data-page={page} data-kind={kind} data-side={above ? 'above' : 'below'}
         color={indicatorColor(kind, theme)}>
@@ -45,7 +45,7 @@ export const SliderIndicators = memo(function SliderIndicators(props: Props) {
   const { start } = sliderGeometry(props.pageCount, props.coverAlone);
   return <span aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
     {scanRuns.map(run => <span key={run.start} data-status={run.value} data-first-page={run.start} data-last-page={run.end}
-      style={{ position: 'absolute', insetBlock: 0, insetInlineStart: start(run.start) * 100 + '%',
+      style={{ position: 'absolute', insetBlock: 0, zIndex: 1, insetInlineStart: start(run.start) * 100 + '%',
         width: (start(run.end + 1) - start(run.start)) * 100 + '%', minWidth: 1,
         backgroundColor: indicatorColor(run.value, theme) }} />)}
     <SliderIcons {...props} />
