@@ -15,17 +15,22 @@ function inventory() {
   });
 }
 const prior = receipt(file);
-function reusable() {
-  if (prior?.input !== input || process.argv.includes('--force')) return false;
+function staleReason() {
+  if (process.argv.includes('--force')) return 'forced';
+  if (!prior) return 'missing installation receipt';
+  if (prior.input !== input) return 'dependency inputs or toolchain changed';
   try {
-    if (prior.inventory !== inventory()) return false;
-    npm('ls --all --offline --silent');
-    return true;
-  } catch { return false; }
+    if (prior.inventory !== inventory()) return 'installed package inventory changed';
+  } catch { return 'unreadable installed package inventory'; }
+  try { npm('ls --all --offline --silent'); }
+  catch { return 'npm ls failed'; }
+  return null;
 }
-if (reusable()) {
+const reason = staleReason();
+if (!reason) {
   console.log('[deps] verified installed workspace dependencies');
 } else {
+  console.log('[deps] reinstalling during development: ' + reason);
   save(file, null);
   save(path.join(root, '.turbo/workspace.json'), null);
   save(path.join(root, '.turbo/release-tests.json'), null);
