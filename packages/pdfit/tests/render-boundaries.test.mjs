@@ -6,7 +6,6 @@ import { getOcrScanModel } from '../dist/front/model/ocrScanModel.js';
 import { scanKeys, toolbarLabels } from '../dist/front/components/ViewerToolbar/resource.js';
 import { pdfitMessage } from '../dist/front/i18n/messages.js';
 import { pageScrollbarStatus, pageStatuses } from '../dist/front/components/PdfGpuViewer/pageScrollbarStatus.js';
-import { StudyComicQueue } from '../dist/front/components/study-comic/queue.js';
 
 test('drag previews share a frame, restore inline styles and cancel pending work', t => {
   const frames = new Map();
@@ -113,29 +112,4 @@ test('one scrollbar lane follows speech generation and deletion without changing
   assert.equal(model.getPageStatus().speech.size, 0);
   assert.equal(stage(model.getPageStatus(), 1), 'saved');
   assert.equal(model.getControlsVersion(), 0);
-});
-
-test('comic polling skips duplicate rows and equal responses but publishes progress and ordering', async t => {
-  const queue = new StudyComicQueue();
-  const a = { id: 'a', jobId: '1', status: 'queued' };
-  const b = { ...a, id: 'b' };
-  let rows = [a, b, b];
-  t.mock.method(globalThis, 'fetch', async () => Response.json(rows));
-  const poll = async () => {
-    const stop = queue.watch();
-    try { await flush(); } finally { stop(); }
-  };
-  await poll();
-  const first = queue.tasks.get('a');
-  assert.equal(queue.tasks.size, 2);
-  await poll();
-  assert.equal(queue.getVersion(), 1);
-  rows = [a, { ...b, status: 'running' }];
-  await poll();
-  assert.equal(queue.tasks.get('a'), first);
-  assert.equal(queue.tasks.get('b').status, 'running');
-  rows.reverse();
-  await poll();
-  assert.deepEqual([...queue.tasks.keys()], ['b', 'a']);
-  assert.equal(queue.getVersion(), 3);
 });

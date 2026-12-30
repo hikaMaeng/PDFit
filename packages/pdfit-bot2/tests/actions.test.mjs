@@ -77,8 +77,6 @@ test('catalog action ids are unique and contract validation accepts only declare
   assert.equal(validateActionArgs(actionFor('outline.save'), { entries: [{ key: '0', title: 'Chapter', depth: 0, page: '3' }] }), false);
   assert.equal(validateActionArgs(actionFor('viewer.outline'), { offset: 100,limit: 50 }), true);
   assert.equal(validateActionArgs(actionFor('viewer.outline'), { limit: 101 }), false);
-  assert.equal(validateActionArgs(actionFor('study.preview_image'), { source: 'panel', panel: 0, section: '2', revision: 'r1' }), true);
-  assert.equal(validateActionArgs(actionFor('study.preview_image'), { source: 'task', id: 'a', url: 'http://remote' }), false);
   assert.equal(validateActionArgs(actionFor('settings.model_candidate_save'), {serverId:1,expectedVersion:'v1',candidate:{role:'tts',name:'voice',voice:'alloy'}}), true);
   assert.equal(validateActionArgs(actionFor('settings.mcp_create'), {name:'test',url:'http://local.dev',token:'secret'}), false);
   const drive={...context,book:{...book,driveFileId:'drive-file'},viewer:{access:'free-drive',readOnly:true}};
@@ -90,7 +88,7 @@ test('catalog action ids are unique and contract validation accepts only declare
   assert.equal(validateActionContext(actionFor('ocr.read'),{folder:'Local',filename:'Another.pdf',page:1},drive),true);
 });
 
-test('index edit retains existing page remapping and comic preview reads only its declared image route', async () => {
+test('index edit retains existing page remapping', async () => {
   const original = globalThis.window;
   const requests = [];
   const index = { firstPdfPage: 5, entries: [], pageMap: [[1, 4], [100, 5]] };
@@ -98,7 +96,6 @@ test('index edit retains existing page remapping and comic preview reads only it
     dispatchEvent: () => true,
     fetch: async (path, options) => {
       requests.push({ path, options });
-      if (path.startsWith('/api/study-comics/')) return new Response(Uint8Array.of(1, 2, 3), { headers: { 'Content-Type': 'image/png' } });
       return Response.json({ stored: { revision: 'revision1', index } });
     },
   };
@@ -107,12 +104,6 @@ test('index edit retains existing page remapping and comic preview reads only it
     const result = await executeBrowserAction(command('index.save', { firstPdfPage: 5, entries: [], expectedRevision: 'revision1' }), context, host, signal);
     assert.equal(result.status, 'done');
     assert.deepEqual(JSON.parse(requests[1].options.body).index.pageMap, index.pageMap);
-    const preview = await executeBrowserAction(command('study.preview_image', { source: 'candidate', section: '2', revision: 'r1', page: 2, attempt: 'candidate1' }), context, host, signal);
-    assert.equal(preview.status, 'done');
-    assert.equal(preview.data.imageBase64, 'AQID');
-    assert.equal(preview.data.mimeType, 'image/png');
-    assert.match(requests[2].path, /^\/api\/study-comics\/editor\/candidate\/2\?/);
-    assert.equal(new URLSearchParams(requests[2].path.split('?')[1]).get('attempt'), 'candidate1');
   } finally { globalThis.window = original; }
 });
 

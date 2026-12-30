@@ -34,7 +34,6 @@ import { preserveLibrarySnapshot } from '../model/libraryControls.js';
 import LibraryBookCollection, { libraryRowKeys } from '../components/LibraryBookCollection.js';
 import PdfListHeader from '../components/PdfListHeader';
 import LibraryFixedControls from '../components/LibraryFixedControls';
-import TagStudyBatch from '../components/study-batch/TagStudyBatch.js';
 import TagColorPicker from '../components/TagColorPicker';
 import BookTagDialog from '../components/BookTagDialog.js';
 import TagGlyph from '../components/TagGlyph.js';
@@ -124,8 +123,6 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   const [metadataTarget, setMetadataTarget] = useState<BookMetadataTarget | null>(null);
 
   const keys = useMemo(() => libraryRowKeys(books, bookIdentity), [books]);
-  const batchBooks = useMemo(() => books.filter(book => !book.freeDrive && !book.driveFileId)
-    .map(({ folder, filename }) => ({ folder, filename })), [books]);
 
   const openDocumentMetadata = async (book: BookRef) => {
     if (isPendingUploadDriveFileId(book.driveFileId)) { setTagNotice({ message: t('pdfStillUploading'), severity: 'info' }); return; }
@@ -567,8 +564,6 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
           <>
           <LibraryFixedControls>
           <Box data-testid="tag-list-toolbar" role="toolbar" aria-label={t('bookList')} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, px: 1, py: .5, borderTop: '1px solid', borderBottom: '1px solid', borderColor: 'divider' }}>
-            {!recent && !favorites && !untagged && tagName && batchBooks.length > 0 &&
-              <TagStudyBatch key={tagName} tag={tagName} books={batchBooks} reloadBooks={refreshBooks} />}
             <ToggleButtonGroup exclusive size="small" value={libraryView} onChange={(_, value: 'list' | 'covers' | null) => { if (value) libraryViewPreference.select(value); }} sx={{ ml: 'auto' }}>
               <ToggleButton value="list" aria-label={t('listView')}><ViewListIcon fontSize="small" /></ToggleButton>
               <ToggleButton value="covers" aria-label={t('coverView')}><GridViewIcon fontSize="small" /></ToggleButton>

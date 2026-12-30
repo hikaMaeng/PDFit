@@ -26,23 +26,8 @@ export function trackPendingJob(state: RunState, command: Bot2Command, data: unk
   if (command.action === 'ocr.cancel_scan' && typeof command.args.id === 'string') {
     state.pendingJobs.push({ stepId, kind: 'ocr', id: command.args.id, desiredStatus: 'cancelled', book: targetBook(command, state.context), issuedAt });
   }
-  if (command.action === 'study.cancel_job' && typeof command.args.id === 'string') {
-    state.pendingJobs.push({ stepId, kind: 'study', id: command.args.id, desiredStatus: 'cancelled', issuedAt });
-  }
-  if (command.action === 'study.education_cancel' && typeof command.args.jobId === 'string' && typeof command.args.id === 'string') {
-    state.pendingJobs.push({ stepId, kind: 'education', id: command.args.jobId, targetId: command.args.id, desiredStatus: 'cancelled', issuedAt });
-  }
   if (command.action === 'ocr.scan_document' && id) state.pendingJobs.push({ stepId: command.id, kind: 'ocr', id, book: targetBook(command, state.context), issuedAt });
-  if ((command.action === 'study.comic_generate' || command.action === 'study.pipeline_rework' || command.action === 'study.retry_job') && id) state.pendingJobs.push({ stepId: command.id, kind: 'study', id, issuedAt });
   if (command.action === 'clips.retry_ocr' && typeof command.args.id === 'string') state.pendingJobs.push({ stepId: command.id, kind: 'clip', id: command.args.id, issuedAt });
-  if (['study.education_generate', 'study.education_retry'].includes(command.action) && id && typeof command.args.id === 'string') {
-    state.pendingJobs.push({ stepId: command.id, kind: 'education', id, targetId: command.args.id, issuedAt });
-  }
-  if (command.action.startsWith('study.batch_') && isRecord(data) && isRecord(data.batch) && typeof data.batch.id === 'string') {
-    const desiredStatus = command.action === 'study.batch_control' && command.args.action === 'pause' ? 'paused'
-      : command.action === 'study.batch_control' && command.args.action === 'resume' ? 'running' : undefined;
-    state.pendingJobs.push({ stepId: command.id, kind: 'batch', id: data.batch.id, desiredStatus, issuedAt });
-  }
 }
 
 export function reconcileJob(state: RunState, command: Bot2Command, data: unknown) {
@@ -60,12 +45,6 @@ export function reconcileJob(state: RunState, command: Bot2Command, data: unknow
       final = !data.error && accountIds(data).some(id => !item.accounts?.includes(id)) ? 'done' : 'failed';
     } else if (item.kind === 'ocr' && command.action === 'ocr.status' && sameBook(targetBook(command, state.context), item.book) && isRecord(data) && isRecord(data.job) && data.job.id === item.id) {
       final = terminal(data.job.status, 'completed');
-    } else if (item.kind === 'study' && (command.action === 'study.jobs' || command.action === 'study.comic_status')) {
-      const jobs = Array.isArray(data) ? data : isRecord(data) && isRecord(data.job) ? [data.job] : [];
-      const job = jobs.find(row => isRecord(row) && row.id === item.id);
-      if (isRecord(job)) {
-        if (job.phase !== 'done' || job.running === false) final = terminal(job.phase, 'done');
-      }
     } else if (item.kind === 'clip' && command.action === 'clips.list') {
       const clips = Array.isArray(data) ? data : isRecord(data) && Array.isArray(data.bookmarks) ? data.bookmarks : [];
       const clip = clips.find(row => isRecord(row) && row.id === item.id);
@@ -73,16 +52,6 @@ export function reconcileJob(state: RunState, command: Bot2Command, data: unknow
         if (clip.ocr.status === 'done') final = 'done';
         if (clip.ocr.status === 'failed' || clip.ocr.status === 'unavailable') final = 'failed';
       }
-    } else if (item.kind === 'education' && command.action === 'study.education_generation' && command.args.id === item.targetId) {
-      const generation = isRecord(data) && isRecord(data.generation) ? data.generation : data;
-      if (isRecord(generation) && generation.id === item.id) {
-        final = terminal(generation.status, 'succeeded');
-      }
-    } else if (item.kind === 'batch' && command.action === 'study.batch_status' && isRecord(data) && isRecord(data.batch) && data.batch.id === item.id) {
-      const status = data.batch.status;
-      if (item.desiredStatus && status === item.desiredStatus) final = 'done';
-      if (status === 'done') final = item.desiredStatus === 'paused' ? 'failed' : 'done';
-      if (status === 'attention' || status === 'failed' || status === 'cancelled') final = 'failed';
     }
     if (!final) continue;
     const step = state.turn.steps.find(step => step.id === item.stepId && step.status === 'pending');

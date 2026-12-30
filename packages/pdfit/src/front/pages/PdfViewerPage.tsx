@@ -110,7 +110,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const [progressHost, setProgressHost] = useState<HTMLDivElement | null>(null);
   const [assistantLauncher, setAssistantLauncher] = useState<HTMLElement | null>(null);
   const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
-  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled, studyComicEnabled, AssistantExtension } = usePdfitFrontConfig();
+  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled, AssistantExtension } = usePdfitFrontConfig();
   const driveFileId = requestedDriveFileId;
   const pendingUpload = isPendingUploadDriveFileId(driveFileId);
   const commentsButtonId = useId();
@@ -582,9 +582,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     await pageEditor?.refresh();
     return pageEditor?.getDocumentRevision();
   }, [pageEditor]);
-  const comicBook = useMemo(() => localOcr && studyComicEnabled
-    ? { folder: folderName, filename: fileName, sourceRevision: revision ?? undefined }
-    : undefined, [fileName, folderName, localOcr, revision, studyComicEnabled]);
   const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number, currentPage: number) => <>
     {commentsLayer}
     {robo && pageCount > 0 && currentPage > 0 && <NeuronRobo model={robo} book={commentsBook} page={currentPage} />}
@@ -716,7 +713,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             onBookmarkUpdated={handleBookmarkUpdated}
             onBookmarkDeleted={handleBookmarkDeleted}
             outlineStorage={outlineStorage}
-            comicBook={comicBook}
             outlineLookup={sample ? undefined : outlineLookup}
             onDownload={exportPanel.open}
             documentActions={documentActions}

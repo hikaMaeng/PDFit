@@ -1,9 +1,7 @@
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { permitsModelUrl, type AccountSettingsGrant } from '../accounts/settings.js';
 import { readerPool } from './readerTiming.js';
-import { statfs } from 'node:fs/promises';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 import { aiModelTimeoutMs, chatPreferences, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import {
@@ -16,15 +14,12 @@ import { createLibrarianRouter, type LibrarianRouterOptions } from '@pdfit/libra
 import { createLibrarianCatalog } from '../services/librarianCatalog.js';
 import { relayReference, viewerModelHeaders } from '../services/viewerModelHeaders.js';
 import { createBot2Media } from '../services/bot2Media.js';
-import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
+import { PostgresMetadataStore } from '@pdfit/pdfit/server/postgres';
 import { createMcpRouter } from '../routes/mcp.js';
 import { createMcpSettings } from '../services/mcpSettings.js';
 import { createSettingsRouter } from '../routes/settings.js';
 import { fetchAiModel } from '../services/aiModelFetch.js';
 import { PostgresSettingsStore } from '../services/settingsStore.js';
-import { comicAiRequest } from '../services/comicAiRequest.js';
-import { createComicAiText } from '../services/comicAiText.js';
-import { createComicAiImageHandler } from '../services/comicAiImage.js';
 import { accountDeletion } from '../accounts/deletion.js';
 import type { AccountScope } from '../accounts/index.js';
 import { BOOK_SHARING_PATH } from '@pdfit/pdfit/common/protocol/book-sharing';
@@ -61,7 +56,6 @@ export async function createAccountWorkspace(
   scheduler: ReturnType<TaskScheduler['forAccount']>,
   installationOwner: boolean,
   sharing?: { store: BookShareStore; root: string },
-  grant?: AccountSettingsGrant,
 ) {
   const booksRoot = scope.booksRoot;
   const memoryCache = new WorkspaceMemoryCache();
@@ -88,30 +82,6 @@ export async function createAccountWorkspace(
     return installationOwner || (!!url && mcpOrigins.has(url.origin));
   }, modelRequest);
   const embedding = new EmbeddingService(embeddings, choice => settings.embeddingEndpoint(choice), new EmbeddingClient(modelRequest));
-  const studyComics = createStudyComicStore(pool);
-  let queuedWork = installationOwner;
-  const studyEducation = createStudyEducationStore(pool);
-  const trusted = process.env.PDFIT_COMICAI_TOKEN_ORIGIN;
-  const comicAccess = !!grant && !!trusted && new URL(grant.comicAi).origin === new URL(trusted).origin;
-  const token = installationOwner || comicAccess ? process.env.PDFIT_COMICAI_API_TOKEN : undefined;
-  const requestComic = comicAiRequest(trusted);
-  const scopedComicRequest: typeof fetch = (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    if (!installationOwner && (!comicAccess || !permitsModelUrl([grant!.comicAi], url))) {
-      return Promise.reject(new Error('ComicAI server not enabled for this account.'));
-    }
-    return requestComic(input, init);
-  };
-  // Bind every new request to its account, including accounts created after the settings migration.
-  const version = (revision: string) => scope.database.slice('pdfit_a_'.length) + '.' + revision;
-  const comicText = createComicAiText(settings, modelRequest, settings.queues.llm);
-  const textOnlyImages = new Set(process.env.PDFIT_COMICAI_TEXT_ONLY_IMAGE_MODELS?.split(',').map(name => name.trim()).filter(Boolean));
-  comicText.router.post('/images', createComicAiImageHandler(settings, modelRequest, {
-    modelOverride: grant || !installationOwner ? undefined : process.env.PDFIT_COMICAI_IMAGE_MODEL?.trim(),
-    importedImage: grant?.image,
-    textOnlyModels: textOnlyImages,
-    negativePrompt: process.env.PDFIT_COMICAI_TEXT_ONLY_IMAGE_NEGATIVE_PROMPT?.trim(),
-  }));
   const resolveChat = async () => {
     const server = await settings.resolveLlm();
     return server?.models.llm ? {
@@ -156,26 +126,6 @@ export async function createAccountWorkspace(
     },
     pageTranslation: { resolveModel: resolveChat, request: modelRequest },
     pageSpeech: { resolveModel: resolveChat, resolveSpeech, request: modelRequest },
-    studyComic: {
-      enableTagBatch: installationOwner,
-      async batchDiskReady() {
-        const { bavail, bsize } = await statfs(scope.accountRoot);
-        return bavail * bsize >= 8 * 1024 ** 3;
-      },
-      onBatchActivity: active => { queuedWork = active; },
-      store: studyComics, education: studyEducation, comicAiToken: token,
-      request: installationOwner || comicAccess ? withInferencePolicy(scopedComicRequest, () => settings.inferencePolicy()) : modelRequest,
-      resolveComicAiText: async () => {
-        const selected = await comicText.resolve();
-        return selected && { ...selected, connectionVersion: version(selected.connectionVersion) };
-      },
-      hasDefaultImage: async () => {
-        const endpoint = await settings.resolveMedia('image');
-        if (!endpoint || !endpoint.model.id) return false;
-        return { serverId: endpoint.server.id, modelId: endpoint.model.id,
-          connectionVersion: version(endpoint.server.connectionVersion), model: endpoint.model.name };
-      },
-    },
     robo: {
       store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest,
       // Bot keeps the reader's questions. `bot2` is assigned below, before any request arrives.
@@ -277,17 +227,15 @@ export async function createAccountWorkspace(
     metadataStore,
   ));
   assembly.registrationScans?.wake();
-  const hasActiveBatch = () => {
+  const hasActiveWork = () => {
     if (bot2.hasActiveRuns() || librarian.hasActiveRuns()) return true;
     // An idle workspace is not closed in the middle of a reflection.
     if (assembly.roboReflection?.active()) return true;
-    if (assembly.registrationScans?.active()) return true;
-    return installationOwner && (queuedWork || scheduler.status().types.some(type =>
-      type.type.startsWith('study-batch-') && (type.running > 0 || type.pending > 0)));
+    return !!assembly.registrationScans?.active();
   };
   const deletion = accountDeletion<{ accountId: string }>();
   deletion.register('bot', async () => { bot2.stop(); return {}; });
   deletion.register('librarian', async () => { librarian.stop(); return {}; });
   deletion.register('ocr', async () => { assembly.stopScans(); return {}; });
-  return { router, deletion, comicAiModelRouter: comicText.router, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache, hasActiveBatch };
+  return { router, deletion, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache, hasActiveWork };
 }

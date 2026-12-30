@@ -33,9 +33,6 @@ const action = (id: string, label: string, description: string, kind: ActionKind
     id, label, description, kind, parameters: object(properties, required),
   });
 const mediaModels = object({ llm: nonempty(250), embedding: nonempty(250), ocr: nonempty(250), tts: nonempty(250), ttsVoice: nonempty(250), image: nonempty(250), imageEdit: nonempty(250), video: nonempty(250) }, []);
-const educationLanguage = choices('en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja');
-const educationCharacter = object({ id, name: nonempty(120), persona: nonempty(4000), appearance: nonempty(4000), importance: number(0, 100) }, ['id', 'name', 'persona', 'appearance']);
-const episodeDraft = object({ title: nonempty(500), characterIds: array(id, 100), premise: nonempty(4000), conflict: nonempty(4000), turningPoint: nonempty(4000), resolution: nonempty(4000), adaptationHooks: array(nonempty(500), 8) });
 const mediaRole = choices('ocr', 'image', 'imageEdit', 'video', 'tts');
 const role = choices('llm', 'embedding', 'ocr', 'image', 'imageEdit', 'video', 'tts');
 const modelCandidate = { anyOf: [
@@ -60,7 +57,7 @@ export const actionCatalog: ActionSpec[] = [
   action('library.move_book', '책 이동', 'Move a PDF to a different library folder.', 'change', { ...book, toFolder: name }, ['folder', 'filename', 'toFolder']),
   action('library.delete_book', '책 삭제', 'Delete the exact PDF requested by the user.', 'change', book, ['folder', 'filename']),
   action('library.open_book', '책 열기', 'Open a book in the PDFit reader, optionally at the specified page. This changes the current tab or opens a reader tab.', 'viewer', current, ['folder', 'filename']),
-  action('library.navigate', '서재 화면 이동', 'Open a supported library screen.', 'viewer', { screen: choices('home', 'folder', 'recent', 'favorites', 'tags', 'search', 'calendar', 'shared', 'drive', 'settings','bookmarks','untagged','tag','drive-mount','shared-book'), name, tab: choices('account','ai','mcp','education','media'), mountId:id, folderId:id, senderId:id, bookId:id, query:string(200) }, ['screen']),
+  action('library.navigate', '서재 화면 이동', 'Open a supported library screen.', 'viewer', { screen: choices('home', 'folder', 'recent', 'favorites', 'tags', 'search', 'calendar', 'shared', 'drive', 'settings','bookmarks','untagged','tag','drive-mount','shared-book'), name, tab: choices('account','ai','mcp','media'), mountId:id, folderId:id, senderId:id, bookId:id, query:string(200) }, ['screen']),
   action('library.preferences', '서재 표시와 언어 설정', 'Set the actual display layout, interface language or theme preferences.', 'viewer', { theme: choices('light','dark'), language:nonempty(16), view:choices('list','covers') }),
   action('library.search', '제목 검색', 'Find books across the library by a title or filename query.', 'read', { query: nonempty(200) }, ['query']),
   action('library.find_content', '서재 내용 검색', 'Search saved text in library outline, OCR and clips. Returns 10 hits by default. Use nextOffset as offset for more.', 'read', { offset: integer(0, 99), limit: integer(1, 100), query: nonempty(200), scope: choices('outline', 'page-ocr', 'clip-ocr', 'clip-memo') }, ['query', 'scope']),
@@ -171,31 +168,6 @@ export const actionCatalog: ActionSpec[] = [
   action('settings.mcp_delete', 'MCP 서버 삭제', 'Delete the identified MCP service with its acknowledged revision.', 'change', { id,revision:id }, ['id','revision']),
   action('settings.media', '마이크 설정', 'List, select or verify the real browser microphone input while using its browser permission controls.', 'viewer', { kind:choices('microphone'),operation:choices('list','select','verify'),deviceId:string(1000) }, ['kind','operation']),
   action('settings.account_open', '계정 보안 설정 열기', 'Open the native account settings interface for password changes, sign-out or account deletion. Passwords are entered directly there.', 'viewer', {}, []),
-  action('study.jobs', '학습 작업 조회', 'Read local and remote study-comic jobs, filtered by IDs or active state.', 'read', { ids: array(id, 100), active: boolean }),
-  action('study.cancel_job', '학습 작업 취소', 'Cancel a specified study job.', 'change', { id }, ['id']),
-  action('study.retry_job', '학습 작업 재시도', 'Queue a retry of a specified failed study task.', 'job', { id }, ['id']),
-  action('study.education_sets', '교육 세트 조회', 'Read the saved prepared education sets.', 'read'),
-  action('study.education_set', '교육 세트 상세', 'Read a prepared education set and episodes.', 'read', { id }, ['id']),
-  action('study.education_create', '교육 세트 만들기', 'Create a new empty education set.', 'change', { name: nonempty(120) }, ['name']),
-  action('study.education_rename', '교육 세트 이름 변경', 'Rename a set using the revision read from study.education_set.', 'change', { id, revision: id, name: nonempty(120) }, ['id', 'revision', 'name']),
-  action('study.education_edit', '교육 세트 배경과 캐릭터 편집', 'Save a set background and characters, preserving existing image references for unchanged character IDs.', 'change', { id, revision: id, background: string(10000), characters: array(educationCharacter, 100) }, ['id', 'revision', 'background', 'characters']),
-  action('study.education_reference_add', '교육 캐릭터 참고 사진 추가', 'Add an image attached by the reader as a reference photo for one character in the acknowledged education set revision.', 'change', { id,revision:id,characterId:id,attachment:integer(1,3) }, ['id','revision','characterId','attachment']),
-  action('study.education_reference_remove', '교육 캐릭터 참고 사진 제거', 'Remove a selected zero-based reference photo index of a character from the acknowledged education set.', 'change', { id,revision:id,characterId:id,index:integer(0,100) }, ['id','revision','characterId','index']),
-  action('study.comicai_settings', 'ComicAI 설정 조회', 'Read whether the current ComicAI endpoint is configured.', 'read'),
-  action('study.comicai_set_url', 'ComicAI 연결 주소 설정', 'Set the explicitly requested plain ComicAI endpoint URL without credentials.', 'change', { url:string(2048) }, ['url']),
-  action('study.episode_create', '교육 에피소드 추가', 'Create an episode draft in a prepared education set.', 'change', { id, episode: episodeDraft }, ['id', 'episode']),
-  action('study.episode_edit', '교육 에피소드 편집', 'Replace an existing episode draft in a prepared set.', 'change', { id, episodeId: id, episode: episodeDraft }, ['id', 'episodeId', 'episode']),
-  action('study.episode_delete', '교육 에피소드 삭제', 'Remove an episode by ID from its education set.', 'change', { id, episodeId: id }, ['id', 'episodeId']),
-  action('study.education_delete', '교육 세트 삭제', 'Delete the education set explicitly named by ID.', 'change', { id }, ['id']),
-  action('study.education_generation', '교육 생성 상태', 'Read generation progress for a prepared education set.', 'read', { id }, ['id']),
-  action('study.education_generate', '교육 에피소드 생성', 'Start generating episode drafts in the selected prepared set.', 'job', { id, language: educationLanguage, count: integer(1, 1000) }, ['id', 'language', 'count']),
-  action('study.education_cancel', '교육 생성 취소', 'Cancel an active generation job by job ID in a set.', 'change', { id, jobId: id }, ['id', 'jobId']),
-  action('study.education_retry', '교육 생성 재시도', 'Retry a failed/cancelled generation by job ID in a set.', 'job', { id, jobId: id }, ['id', 'jobId']),
-  action('study.batch_status', '일괄 학습 작업 상태', 'Read the current study batch state.', 'read'),
-  action('study.batch_start', '일괄 학습 작업 시작', 'Queue all current local books tagged with the requested tag for OCR, outline and comic generation.', 'job', { tag: name, setId: id, language: educationLanguage }, ['tag', 'setId', 'language']),
-  action('study.batch_control', '일괄 학습 작업 관리', 'Pause or resume the current batch, or retry its failed work.', 'job', { id, action: choices('pause', 'resume', 'retry') }, ['id', 'action']),
-  action('study.batch_retry_section', '일괄 학습 절 재시도', 'Retry a failed section using its exact snapshot state read from study.batch_status.', 'job', { id, bookIndex: integer(0), key: id, jobId: id, finishedAt: integer(1, Number.MAX_SAFE_INTEGER), refreshSource: boolean }, ['id', 'bookIndex', 'key', 'jobId', 'finishedAt']),
-  action('study.batch_retry_preparation', '일괄 학습 준비 재시도', 'Retry OCR or outline preparation from the exact book failure snapshot.', 'job', { id, bookIndex: integer(0), failedStage: choices('ocr', 'outline'), startedAt: integer(1, Number.MAX_SAFE_INTEGER), detail: nonempty(2000) }, ['id', 'bookIndex', 'failedStage', 'startedAt', 'detail']),
 ];
 
 export function actionFor(id: string): ActionSpec | undefined {

@@ -64,9 +64,9 @@ export type RunState = {
   sent?: { count: number; hash: string };
   /** Full receipts for new tool results that needed paging on first transmission. */
   fullResults?: Record<number, string>;
-  pendingImages: { mimeType: string; imageBase64: string; page: number | undefined; description?: string }[];
-  pendingJobs: { stepId: string; kind: 'ocr' | 'study' | 'clip' | 'education' | 'batch' | 'bookstore' | 'drive'; id: string; book?: Bot2Context['book'];
-    targetId?: string; desiredStatus?: 'running' | 'paused' | 'cancelled'; accounts?: string[]; issuedAt: number }[];
+  pendingImages: { mimeType: string; imageBase64: string; page: number | undefined }[];
+  pendingJobs: { stepId: string; kind: 'ocr' | 'clip' | 'bookstore' | 'drive'; id: string; book?: Bot2Context['book'];
+    desiredStatus?: 'cancelled'; accounts?: string[]; issuedAt: number }[];
   attemptKeys: Record<string, string>;
   recoveredSteps: string[];
   batchStart?: number;

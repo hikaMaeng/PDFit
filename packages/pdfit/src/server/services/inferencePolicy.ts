@@ -28,7 +28,7 @@ function completionBody(body: object): string {
 }
 
 export type ChatContext = {
-  kind: 'chat' | 'translation' | 'ocr' | 'vision' | 'summary' | 'tags' | 'comic' | 'robo' | 'selection';
+  kind: 'chat' | 'translation' | 'ocr' | 'vision' | 'summary' | 'tags' | 'robo' | 'selection';
   language?: string;
   question?: string;
 };
@@ -97,17 +97,6 @@ export async function sendInference(request: typeof fetch, url: string | URL, co
     const language = context?.language ?? (/\p{Script=Hangul}/u.test(context?.question ?? '') ? 'ko' : '');
     const korean = /^ko(?:[-_]|$)/i.test(language) && !['ocr', 'vision', 'selection'].includes(kind);
     const preset = korean && policy.suppressHan ? await koreanTokenBias(model, policy.hanBias) : undefined;
-    // ComicAI can submit the entire built-in -80 table. Its copy must not keep
-    // suppression enabled after the account turns it off or changes the language.
-    if (kind === 'comic' && !preset && chat.logit_bias) {
-      const incoming = chat.logit_bias;
-      const builtIn = await koreanTokenBias(model, defaultInferencePolicy.hanBias);
-      if (builtIn && Object.keys(builtIn).every(id => incoming[id] === builtIn[id])) {
-        const extras = Object.entries(incoming).filter(([id]) => !Object.hasOwn(builtIn, id));
-        if (extras.length) chat.logit_bias = Object.fromEntries(extras);
-        else delete chat.logit_bias;
-      }
-    }
     const custom = Object.hasOwn(policy.modelBias, model) ? policy.modelBias[model] : undefined;
     if (preset || custom) {
       chat.logit_bias = preset && !custom && !chat.logit_bias ? preset : { ...chat.logit_bias, ...preset, ...custom };

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { mountViewerAi, scopeViewerAi } from '../dist/front/viewer/aiLifetime.js';
 import { VIEWER_AI_CLOSE, VIEWER_AI_HEADER, ROBO_REACTIONS } from '../dist/common/protocol/viewerAi.js';
-import { createViewerAiRouter, onViewerClose, viewerAiSignal, viewerRequestSignal } from '../dist/server/services/viewerAi.js';
+import { createViewerAiRouter, viewerAiSignal, viewerRequestSignal } from '../dist/server/services/viewerAi.js';
 import { createOcrRouter } from '../dist/server/routes/ocr.js';
 import { EventEmitter } from 'node:events';
 import { AiModelQueue } from '../dist/server/services/aiModelQueue.js';
@@ -13,8 +13,6 @@ const ai = [
   '/api/ocr/page/speech', '/api/ocr/page/speech/summary', '/api/ocr/page/speech/summary/audio',
   '/api/ocr/page/speech/script', '/api/bot2/turns', '/api/bot2/turns/id/receipt',
   '/api/search/semantic/book', '/api/tags/book/a/b/auto', '/api/tags/folder/a/auto',
-  '/api/study-comics', '/api/study-comics/tasks/123/retry', '/api/study-comics/pipeline/rework',
-  '/api/study-education/library/sets/123/generate', '/api/study-comics/batch',
 ];
 const unaffected = ['/api/ocr/page', '/api/ocr/page/text-layer', '/api/ocr/scan', '/api/ocr/scan/cancel',
   '/api/bookmarks/123/ocr', '/api/bookmarks/a/b', '/api/librarian/turns', '/api/viewer-state', '/api/annotations'];
@@ -79,27 +77,20 @@ test('a close overtaking a start blocks it, but preserves OCR, reader reactions 
   assert.equal(a(undefined).signal, undefined);
 });
 
-test('one close frees queued and running calls and cancels detached jobs even after a late acknowledgement', async () => {
+test('one close frees queued and running calls', async () => {
   const send = workspace();
   const id = randomUUID();
   const queue = new AiModelQueue(1);
   const connection = new AbortController();
   const running = viewerRequestSignal(send(id, '/api/ocr/page/speech').req, connection.signal);
   const queued = send(id, '/api/page-translation').signal;
-  const detached = send(id, '/api/study-comics').signal;
-  let stopped = 0;
-  const cancel = async () => { stopped++; };
-  onViewerClose(detached, cancel);
-  onViewerClose(detached, cancel)();
   const first = queue.run({ signal: running }, signal => new Promise((_, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason));
   }));
   const second = queue.run({ signal: queued }, () => assert.fail('cancelled work started'));
   assert.equal(queue.waiting, 1);
   send(id, VIEWER_AI_CLOSE);
-  onViewerClose(detached, cancel);
   send(id, VIEWER_AI_CLOSE);
-  assert.equal(stopped, 2);
   assert.equal(connection.signal.aborted, false);
   assert.equal(queue.waiting, 0);
   await Promise.all([first, second].map(work => assert.rejects(work, { name: 'AbortError' })));

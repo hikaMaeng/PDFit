@@ -257,13 +257,7 @@ test('Korean bias uses the target language, tokenizer and account policy on ever
   policy = { ...policy, modelBias: { 'qwen/qwen4-35b-a3b': { [id]: -77 } } };
   assert.equal((await send({ kind: 'translation', language: 'ko-KR' })).logit_bias[id], -77);
   policy = { ...defaultInferencePolicy };
-  const comic = { kind: 'comic', language: 'ko' };
-  const upstream = (await send(comic)).logit_bias;
   policy = { ...policy, suppressHan: false, modelBias: {} };
-  await sendInference(request, url, comic, {
-    body: { model: 'qwen4-35b', messages: [], logit_bias: { ...upstream, '999999': -4 } },
-  });
-  assert.deepEqual(calls.at(-1).logit_bias, { '999999': -4 });
   assert.equal((await send(chat)).logit_bias, undefined);
   assert.equal(parseInferencePolicy({ ...policy, modelBias: { foo: { '-1': 1 } } }), null);
   assert.equal(parseInferencePolicy({ ...policy, modelBias: { foo: { '12': 101 } } }), null);
@@ -274,7 +268,7 @@ test('Korean bias uses the target language, tokenizer and account policy on ever
 test('account policies stay separate and every media transport checks policy without adding chat fields', async () => {
   const request = (systemPrompt) => withInferencePolicy(async (_, { body }) => Response.json(JSON.parse(body)),
     async () => ({ ...defaultInferencePolicy, systemPrompt }));
-  const send = async (prompt) => (await sendInference(request(prompt), url, { kind: 'comic' }, { body: { messages: [] } })).json();
+  const send = async (prompt) => (await sendInference(request(prompt), url, { kind: 'chat' }, { body: { messages: [] } })).json();
   const results = await Promise.all(['one', 'two'].map(send));
   assert.deepEqual(results.map(r => r.messages[0].content), ['one', 'two']);
   for (const kind of ['speech', 'embedding', 'image']) {
@@ -284,7 +278,7 @@ test('account policies stay separate and every media transport checks policy wit
     const failed = withInferencePolicy(() => assert.fail(), async () => { throw new Error('unavailable'); });
     await assert.rejects(sendInference(failed, url, { kind }, { body }), /unavailable/);
   }
-  await assert.rejects(sendInference(request('private'), url, { kind: 'comic' }, { body: { max_tokens: 2 } }),
+  await assert.rejects(sendInference(request('private'), url, { kind: 'chat' }, { body: { max_tokens: 2 } }),
     { code: 'OUTPUT_TOKEN_PARAMETER' });
 });
 

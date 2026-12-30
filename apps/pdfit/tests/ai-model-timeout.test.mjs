@@ -5,7 +5,6 @@ import express from 'express';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Agent, fetch as undiciFetch } from 'undici';
-import { buildOutlineFromSavedOcr } from '../../../packages/pdfit/dist/server/book-bot/outlineOcr.js';
 import { EmbeddingClient } from '../../../packages/pdfit/dist/server/embedding/client.js';
 import { AiModelQueue } from '../../../packages/pdfit/dist/server/services/aiModelQueue.js';
 import { createVisionBackoff, recognizeImageText } from '../../../packages/pdfit/dist/server/ocr/visionOcr.js';
@@ -47,20 +46,6 @@ test('default roles have independent queues at the same URL and apply a lowered 
   for (const key of ['llm-1', 'llm-3', 'ocr-1']) releases.get(key)();
   await cancelled;
   assert.deepEqual(await Promise.all(calls), ['llm-1', 'llm-2', 'llm-3', 'ocr-1']);
-});
-
-test('OCR outline generation links printed contents to PDF positions and keeps unresolved rows unlinked', async () => {
-  const pages = [
-    { page: 3, text: '목차\nGetting started ... 1\nCore ideas ... 2\nNext steps ... 7' },
-    { page: 6, text: 'Getting started\n1' },
-    { page: 7, text: 'Core ideas\n2' },
-  ];
-  const store = { pages: async () => pages };
-  const result = await buildOutlineFromSavedOcr({ folder: 'Fixture', filename: 'Manual.pdf' }, 'Manual', 12, store);
-  assert.equal(result.source, 'printed_contents');
-  assert.deepEqual(result.entries.map(({ title, page }) => [title, page]), [
-    ['Getting started', 6], ['Core ideas', 7], ['Next steps', null],
-  ]);
 });
 
 const delta = (content) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\r\n\r\n`;

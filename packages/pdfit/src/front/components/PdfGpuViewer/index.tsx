@@ -41,8 +41,6 @@ import PdfOutlineDialog from '../PdfViewer/PdfOutlineDialog.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
 import { getOutlineModel } from '../../viewer/outlineModel.js';
 import { assistantTabId, type AssistantHost, type AssistantPanelRegistrar, type AssistantPanelControls } from '../../assistantHost.js';
-import { comicSection } from '../../../common/protocol/study-comic/index.js';
-import { getStudyComicModel } from '../study-comic/model.js';
 import { assistantOutlineState, matchAssistantOutline, runAssistantOutlineAction } from '../../viewer/assistantOutline.js';
 import { runAssistantIndexAction } from '../../viewer/assistantIndex.js';
 import { getBookIndexModel } from '../../model/book-index/model.js';
@@ -138,7 +136,6 @@ type Props = {
   onBookmarkRefresh?: () => void | Promise<unknown>;
   /** Stored table of contents for this book. Without it the outline is read from the PDF each time and not stored. */
   outlineStorage?: PdfOutlineStorage | null;
-  comicBook?: { folder: string; filename: string; driveFileId?: string; sourceRevision?: string };
   outlineLookup?: BookstoreOutlineLookup;
 };
 
@@ -217,10 +214,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   onBookmarkDeleted,
   onBookmarkRefresh,
   outlineStorage,
-  comicBook,
   outlineLookup,
 }: Props) {
-  const { t, ui, language } = usePdfitI18n();
+  const { t, ui } = usePdfitI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
   const assistantPanels = useRef(new Map<string, AssistantPanelControls>());
   const registerAssistantPanel = useCallback<AssistantPanelRegistrar>((panel, open) => {
@@ -656,17 +652,6 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         outline.finishImportMatching();
         return assistantOutlineState(outline);
       }
-      if (action === 'viewer.comic_open') {
-        if (assistantViewer.access !== 'local' || !comicBook) throw new Error('Study comics are not available for this document.');
-        if (!outline.pending && outline.needsLoad && outline.mode === 'view') await outline.load();
-        const result = outline.visibleOutline;
-        const entries = result?.status === 'ok' && (result.source === 'stored' || result.saved) ? result.entries : [];
-        const section = entries.map((_entry, index) => comicSection(entries, index, controller.getState().pageCount)).find(item => item?.key === args.section);
-        if (!section) throw new Error('Choose a section key of the saved table of contents.');
-        openOutline();
-        getStudyComicModel(outline).show(comicBook, section, language, args.manual === true);
-        return { opened: section.key };
-      }
       if (['viewer.outline', 'viewer.outline_log', 'viewer.outline_regenerate', 'viewer.outline_import', 'viewer.outline_set_page'].includes(action)) {
         if (action !== 'viewer.outline' && action !== 'viewer.outline_log' && assistantViewer.access !== 'local') {
           if (action !== 'viewer.outline_regenerate') throw new Error('Outline changes are not supported in this reader.');
@@ -1012,7 +997,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         {floatingPanel?.(goToPage, pageCount, visiblePage ?? currentPage)}
         <ViewerPanelSlot panel={outlinePanel}>{open =>
           <PdfOutlineDialog id={outlineId} bookKey={url} open={open} readOutline={readOutline}
-            storage={outlineStorage} comicBook={comicBook} pageCount={pageCount}
+            storage={outlineStorage} pageCount={pageCount}
             currentPage={currentPage} onSelectPage={goToPage} onClose={outlinePanel.close} />
         }</ViewerPanelSlot>
       </Box>

@@ -11,13 +11,6 @@ export function viewerRequestSignal(req: Request, connection: AbortSignal) {
   return viewer ? AbortSignal.any([connection, viewer]) : connection;
 }
 
-export function onViewerClose(signal: AbortSignal | undefined, cancel: () => Promise<unknown>) {
-  const stop = () => { void cancel().catch(() => console.warn('[viewer] Could not cancel background generation')); };
-  if (signal?.aborted) stop();
-  else signal?.addEventListener('abort', stop, { once: true });
-  return () => signal?.removeEventListener('abort', stop);
-}
-
 // Mounted inside one account router. A close can overtake an upload or a queued request.
 // Retain the closed ID briefly, and age out abandoned sessions whose tab crashed.
 export function createViewerAiRouter() {

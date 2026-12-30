@@ -6,9 +6,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import MicOutlinedIcon from '@mui/icons-material/MicOutlined';
-import SchoolOutlinedIcon from '@mui/icons-material/SchoolOutlined';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { educationKeys } from '../study-education/resource.js';
 import { MediaInputsSettings } from './MediaInputsSettings.js';
 import { RSC } from './resource.js';
 
@@ -18,14 +16,13 @@ interface PdfitSettingsPageProps {
   aiSettings?: ReactNode;
   policySettings?: { label: string; content: ReactNode };
   mcpSettings?: { label: string; content: ReactNode };
-  educationSettings?: ReactNode;
 }
 
-export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, policySettings, mcpSettings, educationSettings }: PdfitSettingsPageProps) {
+export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, policySettings, mcpSettings }: PdfitSettingsPageProps) {
   const { t } = usePdfitI18n();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
-  const tabs = ['media', ...(aiSettings ? ['ai'] : []), ...(policySettings ? ['policy'] : []), ...(mcpSettings ? ['mcp'] : []), ...(educationSettings && (aiSettings || accountSettings) ? ['education'] : []),
+  const tabs = ['media', ...(aiSettings ? ['ai'] : []), ...(policySettings ? ['policy'] : []), ...(mcpSettings ? ['mcp'] : []),
     ...(accountSettings ? ['account'] : [])];
   const tab = requested && tabs.includes(requested) ? requested : accountSettings ? 'account' : aiSettings ? 'ai' : 'media';
   return <Box>
@@ -48,8 +45,6 @@ export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, po
           icon={<TuneIcon fontSize="small" />} iconPosition="start" label={policySettings.label} />}
         {mcpSettings && <Tab value="mcp" id="settings-tab-mcp" aria-controls="settings-panel-mcp"
           icon={<ExtensionOutlinedIcon fontSize="small" />} iconPosition="start" label={mcpSettings.label} />}
-        {educationSettings && <Tab value="education" id="settings-tab-education" aria-controls="settings-panel-education"
-          icon={<SchoolOutlinedIcon fontSize="small" />} iconPosition="start" label={t(educationKeys.tab)} />}
         <Tab value="media" id="settings-tab-media" aria-controls="settings-panel-media"
           icon={<MicOutlinedIcon fontSize="small" />} iconPosition="start" label={t(RSC.SETTINGS_MEDIA_MICROPHONE_LABEL)} />
       </Tabs>
@@ -65,9 +60,6 @@ export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, po
     </Box>}
     {mcpSettings && <Box role="tabpanel" hidden={tab !== 'mcp'} id="settings-panel-mcp" aria-labelledby="settings-tab-mcp" sx={{ pt: 3 }}>
       {tab === 'mcp' && mcpSettings.content}
-    </Box>}
-    {educationSettings && <Box role="tabpanel" hidden={tab !== 'education'} id="settings-panel-education" aria-labelledby="settings-tab-education" sx={{ pt: 3 }}>
-      {tab === 'education' && educationSettings}
     </Box>}
     <Box role="tabpanel" hidden={tab !== 'media'} id="settings-panel-media" aria-labelledby="settings-tab-media" sx={{ pt: 3 }}>
       {tab === 'media' && <MediaInputsSettings />}

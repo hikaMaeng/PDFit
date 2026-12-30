@@ -2,22 +2,20 @@ import 'dotenv/config';
 import { createServer } from 'node:http';
 import { acceptsHost } from './runtime/hostRouter.js';
 import { requestJob } from './runtime/accountJobs.js';
-import { listenForOwnerBatch } from './runtime/ownerBatchListener.js';
 import { protectAccountCache } from './runtime/browserCache.js';
 import express, { type Request, type Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
-import { postBoard, serveCommentPost, createPdfitServer, createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment, STUDY_EDUCATION_MODEL_PATH } from '@pdfit/pdfit/server';
+import { postBoard, serveCommentPost, createPdfitServer, createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
 import { createFreeAuth } from './auth/index.js';
-import { readSettingsGrants, relayTarget } from './accounts/settings.js';
+import { readSettingsGrants } from './accounts/settings.js';
 import { accountDeletion } from './accounts/deletion.js';
 import { createAccountScopeRegistry } from './accounts/index.js';
 import { accountMaintenance } from './runtime/maintenanceClient.js';
 import { createAccountWorkspace } from './runtime/workspace.js';
 import { readerMark, traceReader } from './runtime/readerTiming.js';
 import { createPrivateSourceSync } from './runtime/sourceSync.js';
-import { createComicAiRelayRouter } from './runtime/comicAiRelay.js';
 import { createBookShareStore } from './book-sharing/store.js';
 import { createShareSourceResolver } from './book-sharing/sources.js';
 import { ACCOUNT_DATABASE, AUTH_ROLE, accountRuntimeConfig, readRuntimeSecrets, requireGuestWithoutBackgroundTasks } from './runtime/config.js';
@@ -46,16 +44,16 @@ interface MountedWorkspace {
   used: number;
 }
 const workspaces = new Map<string, Promise<MountedWorkspace>>();
-const inflight = new Map<string, Set<{ response: Response; sessionId: string | null }>>();
+const inflight = new Map<string, Set<{ response: Response; sessionId: string }>>();
 let workspaceMutation: Promise<unknown> = Promise.resolve();
 
-function hardClose(accountId: string, session?: string, includeRelay = false) {
+function hardClose(accountId: string, session?: string) {
   for (const { response, sessionId } of inflight.get(accountId) ?? []) {
-    if (sessionId === null ? includeRelay : !session || sessionId === session) response.destroy();
+    if (!session || sessionId === session) response.destroy();
   }
 }
 
-function trackWorkspaceRequest(accountId: string, mounted: MountedWorkspace, response: Response, sessionId: string | null) {
+function trackWorkspaceRequest(accountId: string, mounted: MountedWorkspace, response: Response, sessionId: string) {
   if (response.destroyed) { mounted.readers--; return false; }
   const streams = inflight.get(accountId) ?? new Set();
   inflight.set(accountId, streams);
@@ -77,7 +75,7 @@ async function removeWorkspace(accountId: string, deleting = false) {
   workspaces.delete(accountId);
   const mounted = await entry.catch(() => null);
   if (!mounted) return;
-  hardClose(accountId, undefined, true);
+  hardClose(accountId);
   try {
     mounted.workspace.assembly.roboReflection?.stop();
     if (deleting) await mounted.workspace.deletion.run({ accountId });
@@ -158,7 +156,7 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
     }
     if (workspaces.size >= 8) {
       const idle = (await Promise.all([...workspaces.values()])).filter(({ readers, workspace }) =>
-        readers === 0 && !workspace.hasActiveBatch());
+        readers === 0 && !workspace.hasActiveWork());
       idle.sort((left, right) => left.used - right.used);
       if (!idle.length) throw Object.assign(new Error('All PDFit account workspaces are in use.'), { status: 503 });
       await removeWorkspace(idle[0].workspace.scope.accountId);
@@ -171,7 +169,7 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
         const workspace = await createAccountWorkspace(lease.scope, config.booksRootName,
           config.maximumUpload, index, owner.rowCount === 1,
           // Shared PDFs are files beside the database. A guest has none of them and must not publish grants for files it alone holds.
-          config.remoteDatabase ? undefined : bookSharing, grants.find(grant => grant.accountId === accountId));
+          config.remoteDatabase ? undefined : bookSharing);
         const refresh = createPrivateSourceSync(workspace);
         if (backgroundTasks) index.register({
           type: 'private-metadata-sync',
@@ -198,27 +196,18 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
 
 scheduler.start();
 
-// The CLI can signal a recheck but cannot choose an account or pass work in the notification.
-async function restoreOwnerBatch(wake = false) {
+// Mount the owner on startup so periodic indexing and registration scans can run before login.
+async function mountOwner() {
   const owner = await control.query<{ account_id: string }>(
     "SELECT b.account_id FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d ON d.account_id = b.account_id::text WHERE d.state = 'ready'",
   );
   if (owner.rows.length === 1) {
     const mounted = await workspaceFor(owner.rows[0].account_id);
-    try {
-      if (wake) {
-        for (const lane of ['prepare', 'comic']) {
-          mounted.workspace.scheduler.submit('study-batch-' + lane, { key: 'next', payload: { lane, batch: null }, priority: 1 });
-        }
-      }
-    } finally { mounted.readers--; }
+    mounted.readers--;
   }
 }
 if (backgroundTasks) {
-  listenForOwnerBatch(control, () => {
-    void restoreOwnerBatch(true).catch(() => console.warn('[study-batch] Command deferred to next plan.'));
-  });
-  void restoreOwnerBatch().catch(() => console.warn('[study-batch] Owner workspace will be restored on the next access.'));
+  void mountOwner().catch(() => console.warn('[pdfit] Owner workspace will be restored on the next access.'));
 } else console.log('[pdfit] background tasks are off: on-demand work only');
 
 const browsers = new Map([config.baseURL, ...config.trustedOrigins].map((value) => {
@@ -251,30 +240,6 @@ const app = createPdfitServer({
     });
     server.use(traceReader);
     auth.mount(server);
-    server.use(STUDY_EDUCATION_MODEL_PATH, createComicAiRelayRouter(process.env.PDFIT_COMICAI_API_TOKEN, (req, res, next) => {
-      void (async () => {
-        const target = relayTarget(req.body?.selection);
-        if (target === null) { res.sendStatus(409); return; }
-        let accountId: string;
-        if (target) {
-          const match = await control.query<{ account_id: string }>(
-            "SELECT account_id FROM pdfit_account_databases WHERE database_name=$1 AND state='ready'", [target.database],
-          );
-          if (match.rows.length !== 1) { res.sendStatus(409); return; }
-          accountId = match.rows[0].account_id;
-          req.body.selection.connectionVersion = target.revision;
-        } else {
-          // Jobs submitted before account-aware routing used the installation owner's connection.
-          const owner = await control.query<{ account_id: string }>(
-            "SELECT b.account_id FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d ON d.account_id = b.account_id::text WHERE d.state = 'ready'",
-          );
-          if (owner.rows.length !== 1) { res.sendStatus(503); return; }
-          accountId = owner.rows[0].account_id;
-        }
-        const mounted = await workspaceFor(accountId);
-        if (trackWorkspaceRequest(accountId, mounted, res, null)) mounted.workspace.comicAiModelRouter(req, res, next);
-      })().catch(next);
-    }));
     server.get(/^\/post\/[0-9a-f-]{36}$/, (_req, res, next) => {
       res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; object-src 'none'" });

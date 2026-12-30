@@ -6,12 +6,9 @@ import type {
 import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
 import type { BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 
-export type BookBotPageRange = { first: number; last: number | null };
 export type BookBotPage = { page: number; text: string };
 export type BookBotClip = { id: string; page: number; createdAt: string; ocr: string | null; comment: string | null; imageDescription: string | null };
 export type BookBotComment = { id: string; body: string; createdAt: string; source?: 'robo' };
-/** Saved page text used to rebuild an outline. */
-export type SavedPageReader = { pages(book: BookBotBook, ranges: BookBotPageRange[]): Promise<BookBotPage[]> };
 
 /** How a bubble was made. Stored as JSON: a new robot feature adds its own optional fields. */
 export type RoboMeta = {

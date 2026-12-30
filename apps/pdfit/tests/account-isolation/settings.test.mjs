@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,7 +10,7 @@ import { PostgresSettingsStore } from '../../dist/server/services/settingsStore.
 import { createMcpSettings } from '../../dist/server/services/mcpSettings.js';
 import { startPostgresFixture } from './pg-fixture.mjs';
 
-test('identical AI and MCP IDs resolve only inside the authenticated account database', async t => {
+test('retiring study tables preserves isolated AI and MCP settings for accounts with identical IDs', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'pdfit-settings-'));
   let pg, registry;
   t.after(async () => {
@@ -56,6 +56,29 @@ test('identical AI and MCP IDs resolve only inside the authenticated account dat
 
   const a = await setup('alpha', 2);
   const b = await setup('beta', 4);
+  const cleanup = await readFile(new URL('../../../../scripts/migrations/remove-study-comics.sql', import.meta.url), 'utf8');
+  await assert.rejects(pg.pool.query(cleanup), /Expected a PDFit account database/);
+  const db = pg.connectAdmin((await a.pool.query('SELECT current_database() AS db')).rows[0].db);
+  try {
+    const tables = ['study_comics', 'study_comic_pages', 'study_comic_jobs', 'study_comic_tasks',
+      'study_comicai_jobs', 'study_comic_batch', 'study_comic_batch_history', 'study_education',
+      'study_characters', 'study_character_photos', 'study_education_sets', 'study_education_episodes',
+      'study_episode_generations'];
+    const remaining = async () => (await db.query(
+      'SELECT tablename FROM pg_tables WHERE schemaname=$1 AND tablename=ANY($2)', ['public', tables])).rowCount;
+    assert.equal(await remaining(), 0);
+    for (const name of tables) await db.query('CREATE TABLE public.' + name + ' (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY)');
+    await db.query('ALTER TABLE study_comic_tasks ADD COLUMN job bigint REFERENCES study_comic_jobs(id)');
+    await db.query('CREATE VIEW dependent_view AS SELECT id FROM study_comics');
+    await assert.rejects(db.query(cleanup), { code: '2BP01' });
+    assert.equal(await remaining(), tables.length);
+    await db.query('DROP VIEW dependent_view');
+    await db.query(cleanup);
+    await db.query(cleanup);
+    assert.equal(await remaining(), 0);
+    assert.equal((await db.query("SELECT to_regclass('public.study_comic_tasks_id_seq') AS seq")).rows[0].seq, null);
+    await db.query('SELECT 1 FROM books LIMIT 1');
+  } finally { await db.end(); }
   assert.equal(a.serverId, b.serverId);
   assert.notEqual(a.settings.queues.llm, b.settings.queues.llm);
   for (const [account, id, limit] of [[a, 'alpha', 2], [b, 'beta', 4]]) {

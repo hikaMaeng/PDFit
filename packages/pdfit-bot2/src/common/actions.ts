@@ -44,11 +44,7 @@ const point = object({ x: number(-1_000_000), y: number(-1_000_000) });
 const annotationGeometry = object({ x: number(-1_000_000), y: number(-1_000_000), width: number(), height: number(), text: string(20_000), fontSize: number(1, 1000),
   start: point, end: point, points: array(point, 10_000) }, []);
 const annotationStyle = object({ color, opacity: number(0, 1), strokeWidth: number(0, 100), fillColor: nullable(color), fillOpacity: number(0, 1) }, ['color', 'opacity', 'strokeWidth', 'fillColor']);
-const section = { ...book, section: id, first: page, last: page };
 const mediaModels = object({ llm: nonempty(250), embedding: nonempty(250), ocr: nonempty(250), tts: nonempty(250), ttsVoice: nonempty(250), image: nonempty(250), imageEdit: nonempty(250), video: nonempty(250) }, []);
-const educationLanguage = choices('en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja');
-const educationCharacter = object({ id, name: nonempty(120), persona: nonempty(4000), appearance: nonempty(4000), importance: number(0, 100) }, ['id', 'name', 'persona', 'appearance']);
-const episodeDraft = object({ title: nonempty(500), characterIds: array(id, 100), premise: nonempty(4000), conflict: nonempty(4000), turningPoint: nonempty(4000), resolution: nonempty(4000), adaptationHooks: array(nonempty(500), 8) });
 const normalizedRect = object({ x: number(0, 1), y: number(0, 1), width: number(0, 1), height: number(0, 1) });
 const mediaRole = choices('ocr', 'image', 'imageEdit', 'video', 'tts');
 const role = choices('llm', 'embedding', 'ocr', 'image', 'imageEdit', 'video', 'tts');
@@ -61,7 +57,6 @@ const driveBook = { mountId: id, fileId: id };
 // The comment body is the question. `correct` is the 0-based index of the right choice.
 const commentQuiz = object({ choices: { ...array(nonempty(200), 6), minItems: 2 }, correct: integer(0, 5), explanation: string(1000), feedback: array(string(1000), 6) }, ['choices', 'correct']);
 const viewerPanel = choices('outline','index','search','ocr','translation','comments','clips','export','summary','metadata','scan');
-const studyStage = choices('summary','objectives','scenario','visuals','storyboard','episode_match','layout','review','assemble','image','lettering');
 const speechLine = object({ id, text: nonempty(10000) }, ['text']);
 
 export const actionCatalog: ActionSpec[] = [
@@ -78,7 +73,7 @@ export const actionCatalog: ActionSpec[] = [
   action('library.move_book', '책 이동', 'Move a PDF to a different library folder.', 'change', { ...book, toFolder: name }, ['toFolder']),
   action('library.delete_book', '책 삭제', 'Delete the exact PDF requested by the user.', 'change', book),
   action('library.open_book', '책 열기', 'Open a book in the PDFit reader, optionally at the specified page. This changes the current tab or opens a reader tab.', 'viewer', current),
-  action('library.navigate', '서재 화면 이동', 'Open a supported library screen.', 'viewer', { screen: choices('home', 'folder', 'recent', 'favorites', 'tags', 'search', 'calendar', 'shared', 'drive', 'settings','bookmarks','untagged','tag','drive-mount','shared-book'), name, tab: choices('account','ai','mcp','education','media'), mountId:id, folderId:id, senderId:id, bookId:id, query:string(200) }, ['screen'], ['library']),
+  action('library.navigate', '서재 화면 이동', 'Open a supported library screen.', 'viewer', { screen: choices('home', 'folder', 'recent', 'favorites', 'tags', 'search', 'calendar', 'shared', 'drive', 'settings','bookmarks','untagged','tag','drive-mount','shared-book'), name, tab: choices('account','ai','mcp','media'), mountId:id, folderId:id, senderId:id, bookId:id, query:string(200) }, ['screen'], ['library']),
   action('library.preferences', '서재 표시와 언어 설정', 'Set the actual display layout, interface language or theme preferences.', 'viewer', { theme: choices('light','dark'), language:nonempty(16), view:choices('list','covers') }),
   action('library.search', '제목 검색', 'Find books across the library by a title or filename query.', 'read', { query: nonempty(200) }, ['query']),
   action('library.find_content', '서재 내용 검색', 'Search saved text in library outline, OCR and clips. Returns 10 hits by default. Use nextOffset as offset for more.', 'read', { offset: integer(0, 99), limit: integer(1, 100), query: nonempty(200), scope: choices('outline', 'page-ocr', 'clip-ocr', 'clip-memo') }, ['query', 'scope']),
@@ -141,7 +136,6 @@ export const actionCatalog: ActionSpec[] = [
   action('viewer.robo', '뉴런 로봇 말풍선 조작', 'The robot companion (로봇, 뉴런) on the viewer that talks in a speech bubble (말풍선) about the page being read. state reads its bubble and the reader\'s rating of it (1 liked, -1 disliked, 0 none). previous/next turn it; answer or retry its quiz (choice is 0-based); comment saves it as a book comment; minimize/restore fold it. like/dislike rate the shown bubble, optionally with reasons (like: fresh, useful, fun; dislike: obvious, hard, wrong, tone, offtopic) and a note saying what the reader wants from the robot; clear_rating removes the rating. dismiss removes the shown bubble for good and undo_dismiss brings it back within a few seconds. card opens the list of instructions the robot follows for this reader (로봇이 참고하는 내용) and returns it with the quiz level, waiting reactions and last reflection; card_close closes it. card_add writes a line (text, when: line for all lessons, core, concept, compare, condition, example, steps, quiz, or all; scope: book for this book, reader for every book), card_edit changes the line guideId, card_remove deletes it. reflect makes the robot fold the waiting reactions into the card now.', 'change', { operation:choices('state','previous','next','answer','retry','comment','minimize','restore','like','dislike','clear_rating','dismiss','undo_dismiss','card','card_close','card_add','card_edit','card_remove','reflect'), choice:integer(0,5), reasons:array(choices('fresh','useful','fun','obvious','hard','wrong','tone','offtopic'), 5), note:nonempty(300), guideId:{ type:'string', pattern:'^[1-9]\\d{0,18}$' }, text:nonempty(200), when:choices('line','core','concept','compare','condition','example','steps','quiz','all'), scope:choices('book','reader') }, ['operation'], viewerOnly),
   action('viewer.back', '서재로 돌아가기', 'Leave the reader for the folder of this book, like the back button in its header. The reader closes, so make it the last step.', 'viewer', {}, [], viewerOnly),
   action('viewer.outline_stop', '목차 쪽 매칭 중지', 'Stop matching imported table-of-contents rows to PDF pages and keep what was matched.', 'viewer', {}, [], viewerOnly),
-  action('viewer.comic_open', '학습만화 창 열기', 'Show the study comic window of a saved table-of-contents section; manual opens the storyboard editor. section is the same section key the study actions use.', 'viewer', { section:nonempty(200), manual:boolean }, ['section'], viewerOnly),
   action('viewer.comments_control', '코멘트 창 조작', 'Use the open comment panel: read what it shows (state), switch between latest and current-page comments (filter), turn the list page, choose an answer of a comment quiz (choice is 0-based) or try it again. Open the panel first with viewer.open.', 'viewer', { operation:choices('state','filter','list_page','answer','retry'), filter:choices('latest','current'), listPage:integer(1,100000), commentId:id, choice:integer(0,5) }, ['operation'], viewerOnly),
   action('viewer.scroll', '확대 화면 스크롤', 'Scroll inside an enlarged page. x and y are fractions 0..1 of the scrollable distance.', 'viewer', { x:number(0,1), y:number(0,1) }, [], viewerOnly),
   action('viewer.sample_add', '맛보기 책 서재 등록', 'Add the currently viewed sample book to the library, where this feature is available.', 'change', {}, [], viewerOnly),
@@ -259,46 +253,6 @@ export const actionCatalog: ActionSpec[] = [
   action('settings.mcp_delete', 'MCP 서버 삭제', 'Delete the identified MCP service with its acknowledged revision.', 'change', { id,revision:id }, ['id','revision']),
   action('settings.media', '마이크 설정', 'List, select or verify the real browser microphone input while using its browser permission controls.', 'viewer', { kind:choices('microphone'),operation:choices('list','select','verify'),deviceId:string(1000) }, ['kind','operation']),
   action('settings.account_open', '계정 보안 설정 열기', 'Open the native account settings interface for password changes, sign-out or account deletion. Passwords are entered directly there.', 'viewer', {}, [], ['library']),
-  action('study.comic_sections', '학습 만화 생성 상태', 'Read published study-comic sections and setup status for a book.', 'read', book),
-  action('study.comic_status', '학습 만화 상태', 'Read the job and saved revision of a specific section.', 'read', section, ['section', 'first', 'last']),
-  action('study.comic_generate', '학습 만화 생성', 'Start a comic generation job for the selected section and prepared education set.', 'job', { ...section, mode: choices('initial', 'rewrite', 'render', 'resume'), language: nonempty(10), revision: nullable(id), setId: id, bookSummary: string(24000) }, ['section', 'first', 'last', 'mode', 'language', 'revision']),
-  action('study.comic_delete', '학습 만화 삭제', 'Delete the comic record identified by section and revision.', 'change', { ...section, revision: id }, ['section', 'first', 'last', 'revision']),
-  action('study.comic_saved', '저장 학습 만화 조회', 'Read the saved draft, publication and active job for the outline section.', 'read', section, ['section','first','last']),
-  action('study.comic_freshness', '학습 만화 원문 변경 확인', 'Check whether the saved comic still matches the source PDF evidence.', 'read', section, ['section','first','last']),
-  action('study.pipeline', '학습 만화 단계별 작업', 'Read the production pipeline and its stage outputs for a section.', 'read', section, ['section','first','last']),
-  action('study.pipeline_rework', '학습 만화 단계 다시 실행', 'Rerun a stage using the existing job and acknowledged saved comic revision. Optionally submit a corrected stage value using JSON.', 'job', { ...section,from:id,stage:studyStage,page,valueJson:string(1000000),revision:nullable(id) }, ['section','first','last','from','stage','revision']),
-  action('study.tasks', '학습 만화 세부 작업 조회', 'Read the individual production task statuses filtered by job IDs and active state.', 'read', { ids:array(id,100),active:boolean,review:id }),
-  action('study.task_result', '학습 작업 결과 조회', 'Read the exact task output or review detail.', 'read', { id }, ['id']),
-  action('study.preview_image', '학습 만화 이미지 확인', 'Inspect a generated image using the configured vision-capable model. For task use id. Otherwise use the exact book, section and saved revision; use panel (zero-based, 0–5) for legacy panels and page (one-based) for assembled/editor/candidate images. Candidate also requires its exact attempt ID.', 'read', { ...book, section:id, source:choices('task','panel','assembled','editor','candidate'), id, revision:id, panel:integer(0,5), page, attempt:id }, ['source']),
-  action('study.editor', '학습 만화 콘티 조회', 'Read the manual storyboard editor snapshot, including image placeholders and revision.', 'read', section, ['section','first','last']),
-  action('study.lettering', '학습 만화 말풍선 배치 조회', 'Read the currently saved balloon coordinates and revision for one panel page.', 'read', { ...section,panel:page }, ['section','first','last','panel']),
-  action('study.lettering_edit', '학습 만화 말풍선 배치 저장', 'Update normalized balloon rectangles using the acknowledged saved revision and clearInk option.', 'change', { ...section,panel:page,revision:id,balloons:array(normalizedRect,100),clearInk:boolean }, ['section','first','last','panel','revision','balloons','clearInk']),
-  action('study.manual_save', '학습 만화 수동 콘티·이미지 저장', 'Save a validated manual storyboard JSON from the actual editor, preserving or moving page images based on source page indices. Reader image attachments can replace or insert panels.', 'change', { ...section,revision:nullable(id),storyboardJson:nonempty(300000),language:educationLanguage,stopActive:boolean,pages:array(object({from:nullable(page),attachment:integer(1,3),clearInk:boolean,balloons:nullable(array(normalizedRect,100)),candidate:object({attempt:id,use:boolean})},['from','clearInk']),100) }, ['section','first','last','revision','storyboardJson','language','pages']),
-  action('study.jobs', '학습 작업 조회', 'Read local and remote study-comic jobs, filtered by IDs or active state.', 'read', { ids: array(id, 100), active: boolean }),
-  action('study.cancel_job', '학습 작업 취소', 'Cancel a specified study job.', 'change', { id }, ['id']),
-  action('study.retry_job', '학습 작업 재시도', 'Queue a retry of a specified failed study task.', 'job', { id }, ['id']),
-  action('study.education_sets', '교육 세트 조회', 'Read the saved prepared education sets.', 'read'),
-  action('study.education_set', '교육 세트 상세', 'Read a prepared education set and episodes.', 'read', { id }, ['id']),
-  action('study.education_create', '교육 세트 만들기', 'Create a new empty education set.', 'change', { name: nonempty(120) }, ['name']),
-  action('study.education_rename', '교육 세트 이름 변경', 'Rename a set using the revision read from study.education_set.', 'change', { id, revision: id, name: nonempty(120) }, ['id', 'revision', 'name']),
-  action('study.education_edit', '교육 세트 배경과 캐릭터 편집', 'Save a set background and characters, preserving existing image references for unchanged character IDs.', 'change', { id, revision: id, background: string(10000), characters: array(educationCharacter, 100) }, ['id', 'revision', 'background', 'characters']),
-  action('study.education_reference_add', '교육 캐릭터 참고 사진 추가', 'Add an image attached by the reader as a reference photo for one character in the acknowledged education set revision.', 'change', { id,revision:id,characterId:id,attachment:integer(1,3) }, ['id','revision','characterId','attachment']),
-  action('study.education_reference_remove', '교육 캐릭터 참고 사진 제거', 'Remove a selected zero-based reference photo index of a character from the acknowledged education set.', 'change', { id,revision:id,characterId:id,index:integer(0,100) }, ['id','revision','characterId','index']),
-  action('study.comicai_settings', 'ComicAI 설정 조회', 'Read whether the current ComicAI endpoint is configured.', 'read'),
-  action('study.comicai_set_url', 'ComicAI 연결 주소 설정', 'Set the explicitly requested plain ComicAI endpoint URL without credentials.', 'change', { url:string(2048) }, ['url']),
-  action('study.episode_create', '교육 에피소드 추가', 'Create an episode draft in a prepared education set.', 'change', { id, episode: episodeDraft }, ['id', 'episode']),
-  action('study.episode_edit', '교육 에피소드 편집', 'Replace an existing episode draft in a prepared set.', 'change', { id, episodeId: id, episode: episodeDraft }, ['id', 'episodeId', 'episode']),
-  action('study.episode_delete', '교육 에피소드 삭제', 'Remove an episode by ID from its education set.', 'change', { id, episodeId: id }, ['id', 'episodeId']),
-  action('study.education_delete', '교육 세트 삭제', 'Delete the education set explicitly named by ID.', 'change', { id }, ['id']),
-  action('study.education_generation', '교육 생성 상태', 'Read generation progress for a prepared education set.', 'read', { id }, ['id']),
-  action('study.education_generate', '교육 에피소드 생성', 'Start generating episode drafts in the selected prepared set.', 'job', { id, language: educationLanguage, count: integer(1, 1000) }, ['id', 'language', 'count']),
-  action('study.education_cancel', '교육 생성 취소', 'Cancel an active generation job by job ID in a set.', 'change', { id, jobId: id }, ['id', 'jobId']),
-  action('study.education_retry', '교육 생성 재시도', 'Retry a failed/cancelled generation by job ID in a set.', 'job', { id, jobId: id }, ['id', 'jobId']),
-  action('study.batch_status', '일괄 학습 작업 상태', 'Read the current study batch state.', 'read'),
-  action('study.batch_start', '일괄 학습 작업 시작', 'Queue all current local books tagged with the requested tag for OCR, outline and comic generation.', 'job', { tag: name, setId: id, language: educationLanguage }, ['tag', 'setId', 'language']),
-  action('study.batch_control', '일괄 학습 작업 관리', 'Pause or resume the current batch, or retry its failed work.', 'job', { id, action: choices('pause', 'resume', 'retry') }, ['id', 'action']),
-  action('study.batch_retry_section', '일괄 학습 절 재시도', 'Retry a failed section using its exact snapshot state read from study.batch_status.', 'job', { id, bookIndex: integer(0), key: id, jobId: id, finishedAt: integer(1, Number.MAX_SAFE_INTEGER), refreshSource: boolean }, ['id', 'bookIndex', 'key', 'jobId', 'finishedAt']),
-  action('study.batch_retry_preparation', '일괄 학습 준비 재시도', 'Retry OCR or outline preparation from the exact book failure snapshot.', 'job', { id, bookIndex: integer(0), failedStage: choices('ocr', 'outline'), startedAt: integer(1, Number.MAX_SAFE_INTEGER), detail: nonempty(2000) }, ['id', 'bookIndex', 'failedStage', 'startedAt', 'detail']),
 ];
 
 export function actionFor(id: string): ActionSpec | undefined {
@@ -335,7 +289,7 @@ export function validateActionArgs(spec: ActionSpec, args: unknown): boolean {
 
 const localViewerOnly = new Set([
   'comments.attach_diagram','outline.align','viewer.outline_import','viewer.outline_set_page','viewer.index_import','viewer.index_filter',
-  'viewer.ocr_control','viewer.speech_control','viewer.robo','viewer.outline_stop','viewer.comic_open','viewer.comments_control','viewer.edit_pdf','viewer.annotation_style','viewer.annotation_select','viewer.annotation_sync',
+  'viewer.ocr_control','viewer.speech_control','viewer.robo','viewer.outline_stop','viewer.comments_control','viewer.edit_pdf','viewer.annotation_style','viewer.annotation_select','viewer.annotation_sync',
   'viewer.undo','viewer.redo','annotations.list','annotations.create','annotations.edit','annotations.delete',
 ]);
 const readonlyAnnotationActions = new Set(['viewer.annotation_style','viewer.annotation_select','viewer.annotation_sync','viewer.undo','viewer.redo','annotations.create','annotations.edit','annotations.delete']);
@@ -364,8 +318,8 @@ export function validateActionContext(spec:ActionSpec,args:Record<string,unknown
   const access=context.viewer?.access??'local';
   if((spec.id==='viewer.open'||spec.id==='viewer.panel')&&args.panel==='metadata'&&context.viewer?.metadataEnabled!==true)return false;
   if(access!=='local') {
-    const localBookApi=spec.id.startsWith('ocr.')||spec.id.startsWith('outline.')||spec.id.startsWith('index.')||spec.id.startsWith('comments.')||spec.id.startsWith('translation.')||spec.id.startsWith('speech.')||spec.id.startsWith('bookstore.')||['clips.list','library.open_book','library.rename_book','library.move_book','library.delete_book','library.favorite_set','library.reading_progress','library.set_reading_progress','tags.book','tags.add','tags.remove','tags.auto','cover.apply','cover.upload','cover.restore','sharing.grants','sharing.send_book','library.book_content'].includes(spec.id)||spec.id.startsWith('study.comic_')||['study.pipeline','study.pipeline_rework','study.editor','study.lettering','study.lettering_edit','study.manual_save'].includes(spec.id);
-    if(localBookApi || (spec.id==='study.preview_image'&&args.source!=='task')) {
+    const localBookApi=spec.id.startsWith('ocr.')||spec.id.startsWith('outline.')||spec.id.startsWith('index.')||spec.id.startsWith('comments.')||spec.id.startsWith('translation.')||spec.id.startsWith('speech.')||spec.id.startsWith('bookstore.')||['clips.list','library.open_book','library.rename_book','library.move_book','library.delete_book','library.favorite_set','library.reading_progress','library.set_reading_progress','tags.book','tags.add','tags.remove','tags.auto','cover.apply','cover.upload','cover.restore','sharing.grants','sharing.send_book','library.book_content'].includes(spec.id);
+    if(localBookApi) {
       if(typeof args.folder!=='string'||typeof args.filename!=='string')return false;
       if(args.folder===context.book?.folder&&args.filename===context.book?.filename&&args.driveFileId===context.book?.driveFileId)return false;
     }

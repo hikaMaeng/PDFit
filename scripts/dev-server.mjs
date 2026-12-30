@@ -80,9 +80,6 @@ export function devEnvironmentProblems(values, root = devRoot) {
   if (remote && values.PDFIT_BACKGROUND_TASKS !== 'off') {
     problems.push('PGHOST is another machine, so PDFIT_BACKGROUND_TASKS=off is required.');
   }
-  if (remote && values.PDFIT_COMICAI_API_TOKEN) {
-    problems.push('PDFIT_COMICAI_API_TOKEN must not be set next to a shared database.');
-  }
   for (const name of ['PDFIT_ACCOUNT_DATA', 'PDFIT_GENERATED_ROOT']) {
     if (values[name] && !inside(root, path.resolve(root, values[name]))) problems.push(name + ' must be a folder inside ' + root + '.');
   }

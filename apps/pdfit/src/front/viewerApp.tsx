@@ -17,7 +17,6 @@ export function createAuthenticatedViewer(session: FreeSession) {
     appVersion: document.querySelector<HTMLMetaElement>('meta[name="pdfit-version"]')?.content ?? '0.0.0',
     bookBotEnabled: true,
     pageTranslationEnabled: true,
-    studyComicEnabled: true,
     contentSearch: true,
   });
 }

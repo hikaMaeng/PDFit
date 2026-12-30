@@ -21,12 +21,12 @@ class ActionFailure extends Error {
 function record(value: unknown): JsonRecord | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as JsonRecord : undefined;
 }
-export function cancellationResult(result: ApiResult, id: unknown, source: 'ocr' | 'study' | 'education'): ApiResult {
-  const job = record(source === 'ocr' ? record(result.data)?.job : result.data);
+export function cancellationResult(result: ApiResult, id: unknown): ApiResult {
+  const job = record(record(result.data)?.job);
   if (!job || typeof id !== 'string' || job.id !== id) {
     return { ...result, receiptStatus: 'unknown', message: '응답에서 취소 대상의 작업 번호를 확인할 수 없습니다.' };
   }
-  const status = source === 'study' ? job.phase : job.status;
+  const status = job.status;
   if (status === 'cancelled') return { ...result, receiptStatus: 'done' };
   if (['done', 'completed', 'succeeded', 'failed'].includes(String(status))) {
     return { ...result, receiptStatus: 'failed', message: '이미 종료된 작업이라 취소하지 못했습니다.' };
@@ -159,34 +159,6 @@ async function upload(path: string, signal: AbortSignal, method: 'POST'|'PUT', b
   return { status:response.status, data:response.status === 204 ? null : await response.json() };
 }
 
-async function previewImage(path: string, signal: AbortSignal, page: unknown): Promise<ApiResult> {
-  const response = await window.fetch(path, { signal, cache: 'no-store', redirect: 'error', headers: { Accept: 'image/png, image/jpeg, image/webp' } });
-  if (!response.ok) throw new ApiFailure(response.status);
-  let blob = await response.blob();
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(blob.type) || blob.size === 0 || blob.size > 32 * 1024 * 1024) {
-    throw new ActionFailure('PDFit did not return a supported preview image.');
-  }
-  const maximumBytes = 2_000_000;
-  if (blob.size > maximumBytes) {
-    const bitmap = await createImageBitmap(blob);
-    try {
-      const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-      const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
-      const context = canvas.getContext('2d');
-      if (!context) throw new ActionFailure('The preview image could not be rendered.');
-      context.fillStyle = '#ffffff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
-    } finally { bitmap.close(); }
-  }
-  if (blob.size > maximumBytes) throw new ActionFailure('The preview image is too large for the model attachment.');
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-  return { status: response.status, data: { page, imageBase64: btoa(binary), mimeType: blob.type } };
-}
-
 async function readerImage(host: Host, index: unknown): Promise<{file:File; base64:string; mimeType:string}> {
   if (!Number.isInteger(index) || Number(index) < 1 || Number(index) > 3) throw new ActionFailure('A reader image attachment index is required.');
   const result = await host.execute('host.image_attachment', { attachment:index }).catch(() => {
@@ -288,19 +260,6 @@ function safeDrive(value: unknown): unknown {
     return Object.fromEntries(fields.filter(key => Object.hasOwn(source, key)).map(key => [key, project(source[key])]));
   };
   return project(value);
-}
-
-function educationView(value: unknown): unknown {
-  const source = record(value);
-  const set = record(source?.set);
-  if (!source || !set) return value;
-  const settings = record(set.settings);
-  const characters = Array.isArray(settings?.characters) ? settings.characters.map(character => {
-    const { photos, ...fields } = record(character) ?? {};
-    return fields;
-  }) : [];
-  const references = Array.isArray(set.references) ? set.references.map(reference => ({ profileId: record(reference)?.profileId })) : [];
-  return { ...source, set: { ...set, settings: { ...settings, characters }, references } };
 }
 
 function safeServerUrl(raw: unknown): string {
@@ -470,7 +429,6 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
   const clipMutation = (result: Promise<ApiResult>) => mutation(result, ['bookmarks-changed']).then(refreshOpenClips);
   const events = ['folders-changed', 'tags-changed', 'favorites-changed'];
   const tagPath = () => `/api/tags/book/${encode(book().folder)}/${encode(book().filename)}`;
-  const comicQuery = (extra: JsonRecord = {}) => bookQuery({ key: a.section, ...extra });
   const tagFolderPath = `/api/tag-folders`;
   if (command.action.startsWith('viewer.') || ['library.open_book','library.navigate','library.preferences','library.upload_pdf','cover.upload','settings.media','settings.account_open','drive.connect','drive.cancel_connect','drive.connection_state','drive.open_book'].includes(command.action)) {
     if (context.viewer?.access === 'sample' && ['viewer.clip_create', 'viewer.edit_pdf'].includes(command.action) || context.viewer?.access === 'free-drive' && command.action === 'viewer.edit_pdf') {
@@ -588,7 +546,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'ocr.scan_document': return send('/api/ocr/scan', 'POST', { ...book(), startPage: a.startPage }, await revision());
     case 'ocr.cancel_scan': {
       const result=await send('/api/ocr/scan/cancel','POST',{...book(),id:a.id},await revision());
-      return cancellationResult(result, a.id, 'ocr');
+      return cancellationResult(result, a.id);
     }
     case 'ocr.edit': return contentMutation(send('/api/ocr/page', 'PUT', { ...ocrPage(), revision: a.revision, text: a.text }, await revision()), 'page-ocr');
     case 'ocr.blank': return contentMutation(send('/api/ocr/page', 'PUT', { ...ocrPage(), revision: a.revision, source: 'blank' }, await revision()), 'page-ocr');
@@ -815,151 +773,6 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       const result=await send(`/api/settings/mcp/${encode(a.id)}`,'PATCH',{revision:a.revision,enabled:a.enabled,selected:a.selected});return {...result,data:safeMcp(result.data)};
     }
     case 'settings.mcp_delete': return send(`/api/settings/mcp/${encode(a.id)}`,'DELETE',{revision:a.revision});
-    case 'study.comic_sections': return get('/api/study-comics/published' + bookQuery());
-    case 'study.comic_status': return get('/api/study-comics' + comicQuery());
-    case 'study.comic_generate': {
-      const result=await send('/api/study-comics'+comicQuery(),'POST',{mode:a.mode,revision:a.revision,language:a.language,setId:a.setId,bookSummary:a.bookSummary},await revision());
-      return {...result,receiptStatus:result.status===202?'pending':'done'};
-    }
-    case 'study.comic_delete': return send('/api/study-comics' + comicQuery({ revision: a.revision }), 'DELETE', undefined, await revision());
-    case 'study.comic_saved': return get('/api/study-comics/saved'+comicQuery());
-    case 'study.comic_freshness': return get('/api/study-comics/freshness'+comicQuery());
-    case 'study.pipeline': return get('/api/study-comics/pipeline'+comicQuery());
-    case 'study.pipeline_rework': return send('/api/study-comics/pipeline/rework'+comicQuery(),'POST',{from:a.from,stage:a.stage,page:a.page,value:a.valueJson===undefined?undefined:structuredInput(a.valueJson),revision:a.revision});
-    case 'study.tasks': return get('/api/study-comics/tasks'+query({ids:Array.isArray(a.ids)?a.ids.join(','):undefined,active:a.active?'1':undefined,review:a.review}));
-    case 'study.task_result': return get(`/api/study-comics/tasks/${encode(a.id)}/result`);
-    case 'study.preview_image': {
-      if (a.source === 'task') return previewImage(`/api/study-comics/tasks/${encode(a.id)}/art`, signal, undefined);
-      if (typeof a.section !== 'string' || typeof a.revision !== 'string') throw new ActionFailure('A saved section and revision are required.');
-      const imageRoutes: Record<string, string> = { panel: 'image', assembled: 'page', editor: 'editor/art', candidate: 'editor/candidate' };
-      const source = String(a.source);
-      const position = source === 'panel' ? a.panel : a.page;
-      if (typeof position !== 'number' || (source === 'candidate' && typeof a.attempt !== 'string')) throw new ActionFailure('The exact saved image position and candidate attempt are required.');
-      return previewImage(`/api/study-comics/${imageRoutes[source]}/${encode(position)}` + comicQuery({ revision: a.revision, ...(source === 'candidate' ? { attempt: a.attempt } : {}) }), signal, source === 'panel' ? undefined : position);
-    }
-    case 'study.editor': return get('/api/study-comics/editor'+comicQuery());
-    case 'study.lettering': return get(`/api/study-comics/editor/lettering/${encode(a.panel)}`+comicQuery());
-    case 'study.lettering_edit': return send(`/api/study-comics/editor/lettering/${encode(a.panel)}`+comicQuery(),'PUT',{revision:a.revision,balloons:a.balloons,clearInk:a.clearInk});
-    case 'study.manual_save': {
-      const editor=record((await get('/api/study-comics/editor'+comicQuery())).data);
-      if(!editor||editor.revision!==a.revision||!Array.isArray(editor.pages)||!Array.isArray(a.pages))throw new ActionFailure('The manual comic editor changed. Read its current snapshot first.');
-      const storyboard=record(structuredInput(a.storyboardJson));
-      if(!storyboard||!Array.isArray(storyboard.panels)||storyboard.panels.length!==a.pages.length)throw new ActionFailure('The storyboard and page image mappings must have the same length.');
-      const form=new FormData();
-      const uploads:File[]=[];
-      const mappings:unknown[]=[];
-      for(const value of a.pages){
-        const item=record(value)!;
-        if(item.attachment!==undefined){
-          const image=await readerImage(host,item.attachment);
-          if(image.file.size>8*1024*1024)throw new ActionFailure('A comic page image exceeds the 8 MB limit.');
-          uploads.push(image.file);
-        }
-        mappings.push({from:item.from,upload:item.attachment!==undefined,clearInk:item.clearInk,balloons:item.balloons,candidate:item.candidate});
-      }
-      form.append('edit',JSON.stringify({revision:a.revision,storyboard,language:a.language,stopActive:a.stopActive??false,pages:mappings}));
-      for(const file of uploads)form.append('image',file);
-      await upload('/api/study-comics/editor'+comicQuery(),signal,'POST',form,await revision());
-      return get('/api/study-comics/editor'+comicQuery());
-    }
-    case 'study.jobs': return get('/api/study-comics/jobs' + query({ ids: Array.isArray(a.ids) ? a.ids.join(',') : undefined, active: a.active ? '1' : undefined }));
-    case 'study.cancel_job': {
-      const result=await send(`/api/study-comics/jobs/${encode(a.id)}`,'DELETE');
-      return cancellationResult(result, a.id, 'study');
-    }
-    case 'study.retry_job': return send(`/api/study-comics/tasks/${encode(a.id)}/retry`, 'POST');
-    case 'study.education_sets': return get('/api/study-education/library/sets');
-    case 'study.education_set': {
-      const result = await get(`/api/study-education/library/sets/${encode(a.id)}`);
-      return { ...result, data: educationView(result.data) };
-    }
-    case 'study.education_create': {
-      const result = await send('/api/study-education/library/sets', 'POST', { name: a.name });
-      return { ...result, data: educationView(result.data) };
-    }
-    case 'study.education_rename': {
-      const result = await send(`/api/study-education/library/sets/${encode(a.id)}`, 'PATCH', { name: a.name, revision: a.revision });
-      return { ...result, data: educationView(result.data) };
-    }
-    case 'study.education_edit': {
-      const target = `/api/study-education/library/sets/${encode(a.id)}`;
-      const saved = record((await get(target)).data);
-      const set = record(saved?.set);
-      const settings = record(set?.settings);
-      if (!set || saved?.revision !== a.revision || !Array.isArray(settings?.characters) || !Array.isArray(a.characters)) throw new ActionFailure('The education set changed. Read it again before editing.');
-      const previousCharacters = settings.characters;
-      // Keep reader-uploaded reference photos out of model input. Reattach them from the current set.
-      const characterIds = new Set(a.characters.map(character => record(character)?.id));
-      const characters = a.characters.map(character => {
-        const fields = record(character)!;
-        const old = previousCharacters.find((item: unknown) => record(item)?.id === fields.id);
-        return { ...fields, photos: record(old)?.photos };
-      });
-      const references = Array.isArray(set.references) ? set.references.filter(reference => characterIds.has(record(reference)?.profileId)) : [];
-      const result = await send(target, 'PUT', { revision: a.revision, name: set.name, settings: { background: a.background, characters }, references });
-      return { ...result, data: educationView(result.data) };
-    }
-    case 'study.education_reference_add':
-    case 'study.education_reference_remove': {
-      const target=`/api/study-education/library/sets/${encode(a.id)}`;
-      const previous=record((await get(target)).data);
-      const set=record(previous?.set);
-      const settings=record(set?.settings);
-      if(!set||previous?.revision!==a.revision||!Array.isArray(settings?.characters)||!Array.isArray(set.references)||!settings.characters.some(item=>record(item)?.id===a.characterId))throw new ActionFailure('The selected set or character changed. Read the current education set.');
-      const references=[...set.references];
-      if(command.action==='study.education_reference_add'){
-        const image=await readerImage(host,a.attachment);
-        if(image.file.size>5*1024*1024)throw new ActionFailure('An education reference image exceeds 5 MB.');
-        const response=await upload('/api/study-education/library/reference',signal,'POST',image.file);
-        const saved=record(response.data)?.image;
-        if(typeof saved!=='string')throw new ActionFailure('The server did not return a validated reference photo.');
-        references.push({profileId:a.characterId,image:saved});
-      }else{
-        const positions=references.map((item,index)=>record(item)?.profileId===a.characterId?index:null).filter((index):index is number=>index!==null);
-        if(positions[Number(a.index)]===undefined)throw new ActionFailure('The requested character image does not exist.');
-        references.splice(positions[Number(a.index)],1);
-      }
-      const result=await send(target,'PUT',{...set,references,revision:a.revision});
-      return {...result,data:educationView(result.data)};
-    }
-    case 'study.comicai_settings': {
-      const result=await get('/api/study-education/comicai');const raw=record(result.data)?.url;
-      return {...result,data:{configured:Boolean(raw),endpoint:typeof raw==='string'?endpointLabel(raw):undefined}};
-    }
-    case 'study.comicai_set_url': {
-      const url=a.url===''?'':safeServerUrl(a.url);
-      const result=await send('/api/study-education/comicai','PUT',{url});
-      return {...result,data:{configured:Boolean(url),endpoint:url?endpointLabel(url):undefined}};
-    }
-    case 'study.episode_create': return send(`/api/study-education/library/sets/${encode(a.id)}/episodes`, 'POST', a.episode);
-    case 'study.episode_edit': return send(`/api/study-education/library/sets/${encode(a.id)}/episodes/${encode(a.episodeId)}`, 'PUT', a.episode);
-    case 'study.episode_delete': return send(`/api/study-education/library/sets/${encode(a.id)}/episodes/${encode(a.episodeId)}`, 'DELETE');
-    case 'study.education_delete': return send(`/api/study-education/library/sets/${encode(a.id)}`, 'DELETE');
-    case 'study.education_generation': return get(`/api/study-education/library/sets/${encode(a.id)}/generation`);
-    case 'study.education_generate': return send(`/api/study-education/library/sets/${encode(a.id)}/generate`, 'POST', { language: a.language, count: a.count, key: command.id });
-    case 'study.education_cancel': {
-      const result=await send(`/api/study-education/library/sets/${encode(a.id)}/generation/cancel`,'POST',{id:a.jobId});
-      return cancellationResult(result, a.jobId, 'education');
-    }
-    case 'study.education_retry': return send(`/api/study-education/library/sets/${encode(a.id)}/generation/retry`, 'POST', { id: a.jobId });
-    case 'study.batch_status': return get('/api/study-comics/batch');
-    case 'study.batch_start': {
-      const entries = (await get(`/api/tags/${encode(a.tag)}/books`)).data;
-      if (!Array.isArray(entries) || !entries.length || entries.some(item => !record(item) || record(item)?.driveFileId || typeof record(item)?.folder !== 'string' || typeof record(item)?.filename !== 'string')) {
-        throw new ActionFailure('The batch requires the exact current list of tagged local books.');
-      }
-      const books = entries.map(item => ({ folder: record(item)?.folder, filename: record(item)?.filename }));
-      return send('/api/study-comics/batch', 'POST', { action: 'start', tag: a.tag, setId: a.setId, language: a.language, books });
-    }
-    case 'study.batch_control': {
-      const result=await send('/api/study-comics/batch','POST',{action:a.action,id:a.id});
-      const batch = record(record(result.data)?.batch);
-      if (!batch || batch.id !== a.id) return { ...result, receiptStatus: 'unknown', message: '응답의 일괄 작업 번호를 확인해 주세요.' };
-      const reached = a.action === 'pause' ? batch.status === 'paused' : a.action === 'resume' && batch.status === 'running';
-      return { ...result, receiptStatus: reached ? 'done' : 'pending' };
-    }
-    case 'study.batch_retry_section': return send('/api/study-comics/batch', 'POST', { ...a, action: 'retrySection', refreshSource: a.refreshSource || undefined });
-    case 'study.batch_retry_preparation': return send('/api/study-comics/batch', 'POST', { ...a, action: 'retryPreparation' });
     default: throw new ActionFailure('This action has no browser implementation.');
   }
 }
@@ -967,8 +780,8 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
 const confirmationActions = new Set([
   'library.delete_folder', 'library.delete_book', 'tags.delete', 'tag_folders.remove', 'ocr.delete', 'outline.delete', 'index.reset',
   'calendar.delete_plan', 'sharing.send_book', 'sharing.send_tag', 'sharing.revoke', 'sharing.dismiss', 'drive.remove_mount',
-  'study.comic_delete', 'study.education_delete', 'study.episode_delete', 'drive.remove_account', 'settings.server_delete',
-  'tags.delete_all','speech.script_reset','drive.clip_delete','drive.comment_delete','settings.model_candidate_delete','settings.mcp_delete','settings.mcp_create','study.education_reference_remove',
+  'drive.remove_account', 'settings.server_delete',
+  'tags.delete_all','speech.script_reset','drive.clip_delete','drive.comment_delete','settings.model_candidate_delete','settings.mcp_delete','settings.mcp_create',
 ]);
 
 type Ask = (message: string, signal: AbortSignal) => Promise<boolean>;
@@ -976,12 +789,11 @@ type Ask = (message: string, signal: AbortSignal) => Promise<boolean>;
 async function confirmAction(command: Bot2Command, context: Bot2Context, signal: AbortSignal, ask?: Ask): Promise<boolean | null> {
   if (!confirmationActions.has(command.action) && !(command.action === 'viewer.edit_pdf' && ['delete', 'replace'].includes(String(command.args.operation)))
       && !(command.action==='viewer.outline_import'&&command.args.save===true)
-      && !(command.action==='settings.mcp_select'&&command.args.enabled===true)
-      && !(command.action==='study.manual_save'&&command.args.stopActive===true)) return null;
+      && !(command.action==='settings.mcp_select'&&command.args.enabled===true)) return null;
   const args = command.args;
-  const bookTarget = ['library.delete_book', 'ocr.delete', 'outline.delete', 'index.reset', 'sharing.send_book', 'study.comic_delete', 'viewer.edit_pdf'].includes(command.action);
-  const targetFields = bookTarget ? [args.folder ?? context.book?.folder, args.filename ?? context.book?.filename, args.section, args.page ?? (command.action === 'ocr.delete' ? context.page : undefined)]
-    : [args.folder, args.tag, args.name, args.id, args.episodeId,args.mountId,args.fileId,args.serverId,args.role,args.characterId,typeof args.url==='string'?endpointLabel(args.url):undefined];
+  const bookTarget = ['library.delete_book', 'ocr.delete', 'outline.delete', 'index.reset', 'sharing.send_book', 'viewer.edit_pdf'].includes(command.action);
+  const targetFields = bookTarget ? [args.folder ?? context.book?.folder, args.filename ?? context.book?.filename, args.page ?? (command.action === 'ocr.delete' ? context.page : undefined)]
+    : [args.folder, args.tag, args.name, args.id, args.mountId,args.fileId,args.serverId,args.role,typeof args.url==='string'?endpointLabel(args.url):undefined];
   const target = targetFields.filter(item => typeof item === 'string' || typeof item === 'number').join(' / ');
   let recipient = '';
   if (command.action === 'sharing.send_book' || command.action === 'sharing.send_tag') {

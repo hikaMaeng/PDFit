@@ -1,4 +1,4 @@
-import { PdfitSettingsPage, StudyEducationSettings, usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { PdfitSettingsPage, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { accountText, RSC } from '../auth/resource';
 import { activeSession } from '../auth/scope';
 import AccountTab from './settings/AccountTab';
@@ -25,6 +25,5 @@ export default function SettingsPage() {
     accountSettings={{ email: activeSession().email, label: accountText(language, RSC.ACCOUNT_SETTINGS_TAB), content: <AccountTab /> }}
     aiSettings={<AIServersTab serversOnEntry={reads.servers.take} defaultsOnEntry={reads.defaults.take} />}
     policySettings={{ label: policyText(language, 'tab'), content: <PolicyTab /> }}
-    mcpSettings={{ label: mcpText(language, Mcp.SETTINGS_MCP_TAB_TEXT), content: <McpTab onEntry={reads.mcp.take} /> }}
-    educationSettings={<StudyEducationSettings />} />;
+    mcpSettings={{ label: mcpText(language, Mcp.SETTINGS_MCP_TAB_TEXT), content: <McpTab onEntry={reads.mcp.take} /> }} />;
 }

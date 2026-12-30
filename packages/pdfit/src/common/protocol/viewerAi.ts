@@ -10,7 +10,5 @@ export function viewerAiRequest(method: string, path: string) {
     /^\/api\/ocr\/page\/speech(?:\/script|\/summary(?:\/audio)?)?$/.test(path) ||
     /^\/api\/bot2\/turns(?:\/[^/]+\/(?:receipt|next|begin|heartbeat))?$/.test(path) ||
     /^\/api\/search\/semantic(?:\/book)?$/.test(path) ||
-    /^\/api\/tags\/(?:book\/[^/]+\/[^/]+|folder\/[^/]+)\/auto$/.test(path) ||
-    /^\/api\/study-comics(?:\/pipeline\/rework|\/tasks\/[^/]+\/retry|\/batch)?$/.test(path) ||
-    /^\/api\/study-education\/library\/sets\/[^/]+\/(?:generate|generation\/retry)$/.test(path);
+    /^\/api\/tags\/(?:book\/[^/]+\/[^/]+|folder\/[^/]+)\/auto$/.test(path);
 }

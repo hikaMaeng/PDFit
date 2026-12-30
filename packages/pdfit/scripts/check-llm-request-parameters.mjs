@@ -18,7 +18,6 @@ for (const workspace of manifest.workspaces) {
 // individually, including new calls in existing files. Type resolution catches renamed fetch.
 const reviewedCalls = new Map(Object.entries({
   'apps/pdfit/src/server/services/aiModelFetch.ts': 1,
-  'apps/pdfit/src/server/services/comicAiRequest.ts': 1,
   'apps/pdfit/src/server/services/mcpClient.ts': 2,
   'apps/pdfit/src/server/runtime/maintenanceClient.ts': 1,
   'apps/pdfit/src/server/runtime/workspace.ts': 3,
@@ -31,8 +30,6 @@ const reviewedCalls = new Map(Object.entries({
   'packages/pdfit/src/server/ocr/pdfPageTextTask.worker.ts': 1,
   'packages/pdfit/src/server/services/publicWebSearch.ts': 1,
   'packages/pdfit/src/server/services/tagSuggestion.ts': 4,
-  'packages/pdfit/src/server/study-comic/comicAiClient.ts': 1,
-  'packages/pdfit/src/server/study-comic/educationLibraryRouter.ts': 1,
   'packages/pdfit/src/server/services/inferencePolicy.ts': 2,
 }));
 const endpoints = /\/(?:chat\/completions|completions|responses|embeddings|audio\/(?:speech|transcriptions)|images\/(?:generations|edits)|api\/(?:chat|generate|embed))(?:[/?#]|$)/i;
@@ -40,11 +37,7 @@ const allowedUrls = new Set([
   'packages/pdfit/src/server/services/aiModelRequest.ts',
   'packages/pdfit/src/server/embedding/client.ts',
   'packages/pdfit/src/server/page-speech/synthesis.ts',
-  'packages/pdfit/src/server/study-comic/generate.ts',
   'apps/pdfit/src/server/services/bot2Media.ts',
-  'apps/pdfit/src/server/services/comicAiImage.ts',
-  'apps/pdfit/src/server/runtime/comicAiRelay.ts',
-  'apps/pdfit/src/server/services/comicAiText.ts',
 ]);
 const modelSdk = /^(?:openai|@anthropic-ai\/sdk|@google\/genai|@google\/generative-ai|ollama|@ai-sdk\/[^/]+|ai)(?:\/|$)/;
 
@@ -89,7 +82,7 @@ function inspectOutbound(source, file, checker) {
         const signature = checker.getResolvedSignature(node);
         const declaration = signature?.declaration;
         const nativeFetch = declaration?.name?.getText() === 'fetch' && declaration.getSourceFile().isDeclarationFile;
-        const raw = /^(?:(?:globalThis|window|this|options|client|http|https|axios|undici)\.)?(?:fetch|fetchAiModel|modelFetch|modelRequest|requestComic|undiciFetch|transport|axios)$/.test(callee);
+        const raw = /^(?:(?:globalThis|window|this|options|client|http|https|axios|undici)\.)?(?:fetch|fetchAiModel|modelFetch|modelRequest|undiciFetch|transport|axios)$/.test(callee);
         const request = /(?:^|\.)(request|post)$/.test(callee) && args.length >= 2 &&
           !/(?:^|\.)(?:router|app|api|server)\.post$/.test(callee) &&
           !['packages/pdfit/src/server/pdf-chunks/service.ts','packages/pdfit/src/server/free-drive/drive.ts'].includes(file);

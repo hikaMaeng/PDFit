@@ -60,23 +60,22 @@ for (const bot of ['bot2', 'librarian']) {
   });
 
   test(bot + ' matches the requested job and confirms terminal cancellation', () => {
-    for (const source of ['ocr', 'study', 'education']) {
-      const check = (status, id = 'a') => {
-        const job = { id, [source === 'study' ? 'phase' : 'status']: status };
-        return cancellationResult({ status: 200, data: source === 'ocr' ? { job } : job }, 'a', source).receiptStatus;
-      };
-      assert.equal(cancellationResult({ status: 200, data: null }, 'a', source).receiptStatus, 'unknown');
-      assert.equal(check('cancelled', 'b'), 'unknown');
-      assert.equal(check('cancelled'), 'done');
-      assert.equal(check('running'), 'pending');
-      assert.equal(check('completed'), 'failed');
-      assert.equal(check('failed'), 'failed');
-    }
+    const check = (status, id = 'a') => {
+      const job = { id, status };
+      return cancellationResult({ status: 200, data: { job } }, 'a').receiptStatus;
+    };
+    assert.equal(cancellationResult({ status: 200, data: null }, 'a').receiptStatus, 'unknown');
+    assert.equal(check('cancelled', 'b'), 'unknown');
+    assert.equal(check('cancelled'), 'done');
+    assert.equal(check('running'), 'pending');
+    assert.equal(check('completed'), 'failed');
+    assert.equal(check('failed'), 'failed');
   });
 
   test(bot + ' passes each catalog action through dispatch, four receipt states and the next turn', async () => {
     const signal = new AbortController().signal;
     assert.equal(new Set(actionCatalog.map(spec => spec.id)).size, actionCatalog.length);
+    assert.ok(!actionCatalog.some(spec => spec.id.startsWith('study.') || spec.id === 'viewer.comic_open'));
     for (const spec of actionCatalog) {
       const args = sample(spec.parameters);
       const context = { tabId: randomUUID(), surface: 'library' };
@@ -97,7 +96,7 @@ for (const bot of ['bot2', 'librarian']) {
         state.pending = { command, toolCallId: call.id, issuedAt: Date.now() };
         state.turn.steps.push({ id: command.id, action: spec.id, label: spec.label, status: 'running' });
         recordAttempt(state, command.id, command.action, command.args);
-        const data = { id: args.id ?? command.id, job: { id: 'job' }, batch: { id: 'batch' }, status: 'ok',
+        const data = { id: args.id ?? command.id, job: { id: 'job' }, status: 'ok',
           total: 0, entries: [], page: 1, pageCount: 99, imageBase64: 'AA==', mimeType: 'image/png' };
         acceptReceipt({ state }, { context, receipt: { commandId: command.id, status, data, message: 'fixture' } });
         const reply = state.messages.at(-1);

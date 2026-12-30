@@ -96,7 +96,7 @@ export default function Layout() {
           bookmarks: '/bookmarks', untagged: UNTAGGED_PATH, drive: '/drive',
           search: '/search?' + new URLSearchParams({ q: typeof args.query === 'string' ? args.query : '' }),
           shared: '/shared-books' + (typeof args.senderId === 'string' ? '/' + encodeURIComponent(args.senderId) : ''),
-          settings: '/settings' + (typeof args.tab === 'string' && ['account', 'ai', 'mcp', 'education', 'media'].includes(args.tab) ? '?tab=' + args.tab : '') };
+          settings: '/settings' + (typeof args.tab === 'string' && ['account', 'ai', 'mcp', 'media'].includes(args.tab) ? '?tab=' + args.tab : '') };
         if (name) { destinations.folder = '/folder/' + encodeURIComponent(name); destinations.tag = '/tag/' + encodeURIComponent(name); }
         if (typeof args.mountId === 'string') destinations['drive-mount'] = freeDriveFolderHref(args.mountId, typeof args.folderId === 'string' ? args.folderId : null);
         if (args.screen === 'shared-book') {

@@ -166,18 +166,6 @@ test('a successful verified retry may resolve a failed attempt, but uncertainty 
   assert.equal(run.turn.steps[1].status, 'unknown');
 });
 
-test('education and batch jobs complete only when their registered IDs are confirmed', () => {
-  const run = state();
-  run.turn.steps.push({ id: 'education', status: 'pending' }, { id: 'batch', status: 'pending' });
-  trackPendingJob(run, command('education', 'study.education_generate', { id: 'set' }), { id: 'job' }, Date.now());
-  trackPendingJob(run, command('batch', 'study.batch_start'), { batch: { id: 'batch-id' } }, Date.now());
-  reconcileJob(run, command('read', 'study.education_generation', { id: 'wrong-set' }), { id: 'job', status: 'succeeded' });
-  assert.equal(run.turn.steps[0].status, 'pending');
-  reconcileJob(run, command('read', 'study.education_generation', { id: 'set' }), { id: 'job', status: 'succeeded' });
-  reconcileJob(run, command('read', 'study.batch_status'), { batch: { id: 'batch-id', status: 'done' } });
-  assert.equal(unfinished(run), false);
-});
-
 test('page citations become in-viewer links, including ranges and lists, without touching code or links', () => {
   assert.equal(citationMarkdown('근거 [PDF p. 12] 입니다'), '근거 [PDF p. 12](#pdfit-page-12) 입니다');
   assert.equal(citationMarkdown('[PDF p. 3-5]'), '[PDF p. 3](#pdfit-page-3)-[5](#pdfit-page-5)');
@@ -205,7 +193,7 @@ test('reader-only controls are offered in the local reader and refused elsewhere
   const local = { surface: 'viewer', viewer: { access: 'local' } };
   const drive = { surface: 'viewer', viewer: { access: 'free-drive' } };
   assert.ok(bot2Tools({}, drive).some(tool => tool.function.name === 'pdfit_drive__comment_create'));
-  for (const id of ['viewer.robo', 'viewer.comments_control', 'viewer.comic_open', 'viewer.outline_stop']) {
+  for (const id of ['viewer.robo', 'viewer.comments_control', 'viewer.outline_stop']) {
     assert.ok(isActionAvailable(spec(id), local), id);
     assert.equal(isActionAvailable(spec(id), drive), false, id);
   }

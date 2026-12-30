@@ -33,7 +33,6 @@ export interface PdfitServerOptions {
   robo?: import('./createCommonRouters.js').PdfitRoboOptions;
   pageTranslation?: import('../page-translation/router.js').PageTranslationOptions;
   pageSpeech?: import('../page-speech/router.js').PageSpeechOptions;
-  studyComic?: import('../study-comic/router.js').StudyComicOptions;
   commonRouters?: PdfitServerRouterMount[];
   configureApp?: (app: Express) => void;
   defaultMiddlewareEnabled?: boolean;
@@ -53,8 +52,6 @@ export { AiModelQueue } from '../services/aiModelQueue.js';
 export { searchPublicWeb } from '../services/publicWebSearch.js';
 export { createAiProgressResponse } from '../services/aiProgressResponse.js';
 export type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
-export { STUDY_EDUCATION_MODEL_PATH } from '../../common/protocol/study-comic/index.js';
-export type { ComicAiTextSelection } from '../../common/protocol/study-comic/education.js';
 export { defineTask, DEFAULT_TASK_PRIORITY, INTERACTIVE_TASK_PRIORITY } from '../tasks/taskProtocol.js';
 export type { TaskEnvelope, TaskFailure, TaskOutcome, TaskRunContext, TaskScript } from '../tasks/taskProtocol.js';
 export { TaskScheduler } from '../tasks/taskScheduler.js';
@@ -99,7 +96,6 @@ export function createPdfitServer(options: PdfitServerOptions): Express {
       robo: options.robo,
       pageTranslation: options.pageTranslation,
       pageSpeech: options.pageSpeech,
-      studyComic: options.studyComic,
     }).routers;
   })();
 

@@ -22,11 +22,9 @@ servers. Clear a selection or choose a replacement before removing its model or 
 New OCR model calls and read-aloud requests use the current selections. The TTS
 candidate carries the voice ID. Leave it empty to send `alloy`. Existing OCR
 results can still be opened. PDFit copies the previous OCR and TTS choices into
-the defaults on the first upgrade. Choose the image generation model for
-ComicAI in the same settings tab. [Study comics](study-comics.md#comicai-연결과-세트-선택)
+the defaults on the first upgrade.
 
-Enable
-Matryoshka (MRL) only when the model supports using fewer dimensions for the
+Enable Matryoshka (MRL) only when the model supports using fewer dimensions for the
 search index. You can update the MRL checkbox without changing the dimensions.
 To edit settings that affect the active index, choose another default embedding
 model or clear the selection before saving.
@@ -330,7 +328,7 @@ While a PDF stays open, reopening **Contents** returns to where you last scrolle
 
 ## Closing a viewer
 
-Closing the tab, returning to the library or opening a different document in the same viewer cancels that viewer's pending AI requests. These include Bot2, Neuron Robo, translations, summaries, narration, semantic searches, automatic tags and comic generation. PDFit asks ComicAI to cancel submitted jobs and pauses a study batch started or resumed from the viewer. A shared generation continues while another viewer still needs it.
+Closing the tab, returning to the library or opening a different document in the same viewer cancels that viewer's pending AI requests. These include Bot2, Neuron Robo, translations, summaries, narration, semantic searches and automatic tags.
 
 Page, document and clip OCR continue, including OCR already requested for the next page of narration. Switching tabs or closing a popup keeps the viewer open. Closing a viewer preserves saved results and reading progress.
 

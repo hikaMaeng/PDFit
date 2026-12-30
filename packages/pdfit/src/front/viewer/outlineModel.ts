@@ -32,7 +32,6 @@ export class OutlineModel {
   private importController: AbortController | null = null;
   readonly progress = new OutlineProgress();
   get hasProgress() { return this.progress.steps.size > 0; }
-  get reviewingImport() { return !!this.imported; }
   result: ViewerOutlineResult | null = null;
   canSave = false;
   pending: 'load' | 'generate' | 'change' | null = null;

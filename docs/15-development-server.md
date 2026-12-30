@@ -38,7 +38,6 @@ npm run dev -- --stop       # 떠 있는 개발 서버를 끝낸다
 
 - `PGHOST`가 이 PC가 아닌데 `PDFIT_BACKGROUND_TASKS=off`가 없다. 서버 프로세스도 같은 검사를 한다.
 - `PDFIT_MAINTENANCE_PORT`, `PDFIT_POSTGRES_ADMIN_PASSWORD_FILE` 같은 유지보수 설정이 있다.
-- `PDFIT_COMICAI_API_TOKEN`이 있다.
 - `PDFIT_ACCOUNT_DATA`나 `PDFIT_GENERATED_ROOT`가 `.dev/` 밖이다.
 - 포트나 인증 주소가 `15293`이 아니다.
 
@@ -79,7 +78,6 @@ $env:NODE_OPTIONS='--require F:/dev/pdfit/.dev/lan-dns.cjs'; npm run dev
 | 삭제 대기 목록 처리(`reader_audio_gc`, `pdf_page_edit_clip_gc`) | 주기 처리는 안 한다 | 이 PC에 없는 파일이라 목록만 비우고 GF의 파일은 남는다 |
 | 등록 OCR 스캔 | 대기 목록을 읽지 않는다 | 등록 스캔은 주 서버가 맡는다. 사용자 요청과 학습 작업은 계정 DB에서 같은 책의 실행 상태를 공유한다 |
 | 대기 중인 클립 OCR 재개 | 안 한다 | 이 PC에 없는 클립 이미지가 필요해지면 그 클립의 OCR을 `failed`로 기록한다 |
-| 학습 배치 복구, `pdfit_owner_batch` LISTEN | 안 한다. 배치 명령은 저장만 하고 운영이 다음 계획에서 실행한다 | 운영이 실행 중인 배치를 이 PC에서도 진행시킨다 |
 | 파일 이동·삭제 대기분 재실행 | 안 한다. 서재 새로고침을 눌러도 목록만 다시 읽는다 | 같은 파일 작업을 두 프로세스가 실행한다 |
 | 썸네일 계획, 임베딩 주기 색인, 서점 링크 보충, 폴더 목록 동기화, 받은 공유 갱신 | 안 한다 | 같은 일을 두 번 한다 |
 
@@ -95,8 +93,7 @@ $env:NODE_OPTIONS='--require F:/dev/pdfit/.dev/lan-dns.cjs'; npm run dev
 4. 낭독 음성은 만든 쪽 디스크에만 있다. 각 서버는 호스트와 캐시 경로별로 `reader_audio` 준비 상태를 기록한다. 다른 위치의 음성은 그 서버에서 다시 합성한다. 기존 캐시 파일은 읽을 때 새 키로 등록한다.
 5. 임베딩 모델 설정을 바꾸지 않는다. 바꾸면 개발 서버가 색인을 다시 만든다.
 6. 새 스키마를 적용하지 않은 계정으로 로그인하지 않는다. 새 테이블을 읽는 기능이 오류를 낸다.
-7. 페이지를 편집한 책에서 학습 만화를 만들지 않는다. 다른 리비전으로 저장되어 운영에서는 지난 만화로 보일 수 있다.
-8. 운영 비밀을 저장소, 로그, 채팅에 옮기지 않는다.
+7. 운영 비밀을 저장소, 로그, 채팅에 옮기지 않는다.
 
 ## 스키마 변경
 

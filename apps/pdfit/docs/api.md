@@ -134,7 +134,7 @@ The shared route factories are exported by `@pdfit/pdfit/server`; app-owned sett
 - LLM의 컨텍스트 크기를 처음 편집할 때는 기존 서버의 Bot 설정을 표시한다. 값을 지우면 16,384토큰으로 계산한다. 템퍼처는 0~2 사이에서 정하고 빈칸이면 작업별 기본값을 쓴다. 리즈닝을 켜면 `reasoning_effort`는 `medium`, 끄면 `none`이다. Bot은 입력을 구성할 때 리즈닝 예산만큼 컨텍스트를 비운다. 모델 요청에 출력 상한은 보내지 않는다.
 - 임베딩 탭은 현재 서재에서 사용 중인 테이블과 이전에 만든 테이블을 함께 보여 준다. `GET /api/settings/ai-models/embedding-tables`는 테이블 이름, 생성 당시 모델명, 벡터 차원, 유효한 HNSW 인덱스의 차원, 사용 여부를 반환한다. 차원을 확인할 수 없는 칸에는 `—`가 표시된다.
 - OCR에는 템퍼처를, TTS에는 목소리 ID를 지정한다. 영상 길이는 초 단위로 저장한다. PDFit에는 아직 영상 생성 요청 기능이 없다.
-- 이미지 생성과 편집의 품질은 따로 지정한다. 기본 생성 서버에서 편집 모델을 선택하면 참조 이미지가 있는 요청에 그 모델을 쓴다. 나머지 요청에는 `PDFIT_COMICAI_IMAGE_MODEL`을 쓰고 이 값이 비어 있으면 기본 생성 모델을 쓴다. 텍스트 전용 모델은 참조 이미지를 보내지 않는다.
+- 이미지 생성 모델과 편집 모델의 품질은 따로 지정한다.
 
 서버를 수정할 때 `PATCH /api/settings/ai-servers/:id`에 최신 `connectionVersion`을 `expectedVersion`으로 보낸다. 다른 창에서 먼저 저장했다면 서버가 409를 반환한다. 설정 창을 닫았다가 열어 최신 값을 확인한다.
 
@@ -152,21 +152,7 @@ The shared route factories are exported by `@pdfit/pdfit/server`; app-owned sett
 
 동시 요청 수는 이전 설치의 LLM과 OCR에 기존 공용 대기열 상한을 옮기고, 이미 선택된 TTS는 3으로 이관한다. 나머지 역할과 새 설치는 1로 시작한다. LLM·OCR·TTS·이미지의 타임아웃은 이관 시 선택된 서버의 값으로 시작하며, 모델이 없으면 20분이다. 임베딩 타임아웃은 1분으로 시작한다. [설정 라우터](../src/server/routes/settings.ts#createSettingsRouter) · [설정 이관](../src/server/services/settingsStore.ts#migrateDefaults)
 
-ComicAI는 `POST /api/study-education/comicai-model/images`에 서비스 토큰으로 인증한다. 요청에는 프롬프트, 크기, 화질, 참고 이미지가 들어간다. PDFit은 현재 `image` 기본값에서 모델 서버와 인증 헤더를 읽고 그림을 요청한다. [이미지 릴레이](../src/server/services/comicAiImage.ts#createComicAiImageHandler)
-
-ComicAI는 컷의 `seed`를 `0`~`4294967295` 정수로 보낼 수 있다. PDFit은 `unsloth-flux2-klein-9b`의 `/images/generations` 요청에 그 값을 전달한다. 값이 생략되면 제공기의 기본 시드를 사용한다.
-
 `POST /api/search/semantic`은 `{ q, scope?, limit? }`를 받는다. `scope`는 `page-ocr`, `clip-ocr`, `clip-memo`, `book-comment` 중 하나이며 생략하면 모두 검색한다. `limit`은 1~50이다. 응답은 `status`와 `hits`를 담는다. 색인과 원격 호출 상태는 `/api/tasks/status`의 `details.embedding`에서 읽는다. [임베딩 검색과 원문 연결](../../../packages/pdfit/docs/content-search.md#의미-검색)
-
-## 학습 만화 컷 수정
-
-`POST /api/study-comics/pipeline/rework`에서 `stage`가 `image`일 때 `page`는 1부터 시작하는 에피소드 전체의 컷 번호다. 장면과 구도만 바꿀 때는 `value`에 새 문장을 담는다. 대사나 학습 내용을 함께 고칠 때는 변경한 필드만 객체에 담는다.
-
-`value.dialogue`는 `{ line, text }` 배열이다. 필요한 경우 `scenario`에 `{ scene, action?, dialogue? }`, `visuals`에 `{ item, brief }` 배열, `directions`에 `{ panel, text }` 배열을 함께 보낸다. 줄, 장면, 시각 자료 번호는 각각 1부터 시작한다. ComicAI는 선택한 원고를 검증한 뒤 지정한 컷의 그림을 다시 그린다. [재작업 라우터](../../../packages/pdfit/src/server/study-comic/router.ts)
-
-작화 검수에서 여백형 단독 컷의 말풍선 꼬리를 고칠 때는 `stage: "review"`, `page: 0`으로 `value`에 `{ panel, lines: [{ line, speaker, side }] }`를 보낸다. `speaker`는 현재 대사의 화자 ID이며 `side`는 `left` 또는 `right`다. ComicAI는 이미 승인한 원화와 대사를 사용해 해당 쪽을 재검수한다.
-
-말풍선을 여백으로 옮길 때는 같은 `stage`와 `page`에 `value: { marginPanel }`을 보낸다. `marginPanel`은 전체 만화에서 1부터 세는 컷 번호다. ComicAI는 선택한 컷이 속한 쪽을 펼치고 저장한 그림과 대사로 새 합성을 검수한다. 변경한 판형이 검수를 통과하기 전에는 기존 발행본을 제공한다.
 
 ## Opening a book
 

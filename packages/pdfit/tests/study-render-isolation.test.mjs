@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
-import { StudyEducationModel } from '../dist/front/components/study-education/model.js';
-import { StudyComicModel } from '../dist/front/components/study-comic/model.js';
 import { animateNeuron } from '../dist/front/components/book-bot/robo/motion.js';
 import { RoboCardModel } from '../dist/front/model/roboCard.js';
 import { scheduleVisiblePoll } from '../dist/front/model/visiblePoll.js';
@@ -17,83 +15,6 @@ function install(t, globals) {
     });
   }
 }
-
-test('study form edits notify only the active editor and ignore unchanged values', () => {
-  const model = new StudyEducationModel();
-  model.episode = { draft: { title: '', characterIds: [] }, hooks: '' };
-  model.draft = { settings: { background: '' } };
-  model.setNameForm = { name: '', mode: 'add' };
-  model.editEpisode('title', 'new');
-  model.editEpisode('title', 'new');
-  assert.equal(model.episodeEdit.getVersion(), 1);
-  assert.equal(model.characterEdit.getVersion(), 0);
-  model.editBackground('forest');
-  model.setGenerationCount('4');
-  model.changeSetName('name');
-  model.setComicAiUrl('https://example.org');
-  for (const editor of [model.episodeEdit, model.characterEdit, model.countEdit, model.nameEdit, model.urlEdit]) {
-    assert.equal(editor.getVersion(), 1);
-  }
-  assert.equal(model.getVersion(), 0);
-});
-
-test('generation progress leaves the list stable until the episodes are ready', async t => {
-  const model = new StudyEducationModel();
-  model.selected = 'a';
-  model.generation = { id: '1', status: 'running', completed: 0 };
-  const next = { ...model.generation };
-  t.mock.method(globalThis, 'fetch', async url => Response.json(url.endsWith('/generation')
-    ? next : { episodes: [{ id: 'episode' }] }));
-  await model.pollGeneration();
-  assert.equal(model.generationProgress.getVersion(), 0);
-  next.completed = 1;
-  await model.pollGeneration();
-  assert.equal(model.generationProgress.getVersion(), 1);
-  assert.equal(model.getVersion(), 0);
-  next.status = 'succeeded';
-  await model.pollGeneration();
-  assert.equal(model.getVersion(), 1);
-  assert.equal(model.episodes[0].id, 'episode');
-});
-
-test('comic polling separates identical snapshots, progress, pipeline tasks, edits and job transitions', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const saved = { record: { revision: 'r', published: null }, progress: { stage: 'image' }, error: null,
-    job: { id: '1', kind: 'episode', phase: 'image', done: 0 } };
-  const pipeline = { tasks: [{ stage: 'image', page: 1, status: 'running' }] };
-  t.mock.method(globalThis, 'fetch', async url => Response.json(url.includes('/pipeline') ? pipeline : saved));
-  const model = new StudyComicModel();
-  t.after(() => model.close());
-  model.show({ folder: 'a', filename: 'b.pdf' }, { key: 's', title: 'chapter', first: 1, last: 1 }, 'ko');
-  await flush();
-  model.toggleStages();
-  await flush();
-  const view = model.getVersion();
-  const stages = model.stageChanges.getVersion();
-  const initial = model.status;
-  const tick = async () => { t.mock.timers.tick(1500); await flush(); };
-  await tick();
-  assert.equal(model.status, initial);
-  assert.equal(model.progressChanges.getVersion(), 0);
-  assert.equal(model.stageChanges.getVersion(), stages);
-  saved.job.done++;
-  await tick();
-  assert.equal(model.progressChanges.getVersion(), 1);
-  assert.equal(model.status.record, initial.record);
-  assert.equal(model.getVersion(), view);
-  pipeline.tasks[0].page++;
-  await tick();
-  assert.equal(model.stageChanges.getVersion(), stages + 1);
-  assert.equal(model.getVersion(), view);
-  model.editor = { title: 'draft', panels: [] };
-  model.updateTitle('title');
-  model.updateTitle('title');
-  assert.equal(model.draftChanges.getVersion(), 1);
-  assert.equal(model.getVersion(), view);
-  saved.job.phase = 'review';
-  await tick();
-  assert.equal(model.getVersion(), view + 1);
-});
 
 test('background card refresh keeps the same card and avoids loading notifications', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });

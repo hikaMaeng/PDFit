@@ -23,12 +23,12 @@ const READ_PAGES_CHARS = 80_000;
 function record(value: unknown): JsonRecord | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as JsonRecord : undefined;
 }
-export function cancellationResult(result: ApiResult, id: unknown, source: 'ocr' | 'study' | 'education'): ApiResult {
-  const job = record(source === 'ocr' ? record(result.data)?.job : result.data);
+export function cancellationResult(result: ApiResult, id: unknown): ApiResult {
+  const job = record(record(result.data)?.job);
   if (!job || typeof id !== 'string' || job.id !== id) {
     return { ...result, receiptStatus: 'unknown', message: '응답에서 취소 대상의 작업 번호를 확인할 수 없습니다.' };
   }
-  const status = source === 'study' ? job.phase : job.status;
+  const status = job.status;
   if (status === 'cancelled') return { ...result, receiptStatus: 'done' };
   if (['done', 'completed', 'succeeded', 'failed'].includes(String(status))) {
     return { ...result, receiptStatus: 'failed', message: '이미 종료된 작업이라 취소하지 못했습니다.' };
@@ -179,19 +179,6 @@ function safeDrive(value: unknown): unknown {
     return Object.fromEntries(fields.filter(key => Object.hasOwn(source, key)).map(key => [key, project(source[key])]));
   };
   return project(value);
-}
-
-function educationView(value: unknown): unknown {
-  const source = record(value);
-  const set = record(source?.set);
-  if (!source || !set) return value;
-  const settings = record(set.settings);
-  const characters = Array.isArray(settings?.characters) ? settings.characters.map(character => {
-    const { photos, ...fields } = record(character) ?? {};
-    return fields;
-  }) : [];
-  const references = Array.isArray(set.references) ? set.references.map(reference => ({ profileId: record(reference)?.profileId })) : [];
-  return { ...source, set: { ...set, settings: { ...settings, characters }, references } };
 }
 
 function safeServerUrl(raw: unknown): string {
@@ -466,7 +453,7 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
     case 'ocr.scan_document': return send('/api/ocr/scan', 'POST', { ...book(), startPage: a.startPage }, await revision());
     case 'ocr.cancel_scan': {
       const result=await send('/api/ocr/scan/cancel','POST',{...book(),id:a.id},await revision());
-      return cancellationResult(result, a.id, 'ocr');
+      return cancellationResult(result, a.id);
     }
     case 'outline.stored': return get(path('/api/outlines')).then(result => {
       const entries = record(result.data)?.entries;
@@ -613,104 +600,6 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
       const result=await send(`/api/settings/mcp/${encode(a.id)}`,'PATCH',{revision:a.revision,enabled:a.enabled,selected:a.selected});return {...result,data:safeMcp(result.data)};
     }
     case 'settings.mcp_delete': return send(`/api/settings/mcp/${encode(a.id)}`,'DELETE',{revision:a.revision});
-    case 'study.jobs': return get('/api/study-comics/jobs' + query({ ids: Array.isArray(a.ids) ? a.ids.join(',') : undefined, active: a.active ? '1' : undefined }));
-    case 'study.cancel_job': {
-      const result=await send(`/api/study-comics/jobs/${encode(a.id)}`,'DELETE');
-      return cancellationResult(result, a.id, 'study');
-    }
-    case 'study.retry_job': return send(`/api/study-comics/tasks/${encode(a.id)}/retry`, 'POST');
-    case 'study.education_sets': return get('/api/study-education/library/sets');
-    case 'study.education_set': {
-      const result = await get(`/api/study-education/library/sets/${encode(a.id)}`);
-      return { ...result, data: educationView(result.data) };
-    }
-    case 'study.education_create': {
-      const result = await send('/api/study-education/library/sets', 'POST', { name: a.name });
-      return { ...result, data: educationView(result.data) };
-    }
-    case 'study.education_rename': {
-      const result = await send(`/api/study-education/library/sets/${encode(a.id)}`, 'PATCH', { name: a.name, revision: a.revision });
-      return { ...result, data: educationView(result.data) };
-    }
-    case 'study.education_edit': {
-      const target = `/api/study-education/library/sets/${encode(a.id)}`;
-      const saved = record((await get(target)).data);
-      const set = record(saved?.set);
-      const settings = record(set?.settings);
-      if (!set || saved?.revision !== a.revision || !Array.isArray(settings?.characters) || !Array.isArray(a.characters)) throw new ActionFailure('The education set changed. Read it again before editing.');
-      const previousCharacters = settings.characters;
-      // Keep reader-uploaded reference photos out of model input. Reattach them from the current set.
-      const characterIds = new Set(a.characters.map(character => record(character)?.id));
-      const characters = a.characters.map(character => {
-        const fields = record(character)!;
-        const old = previousCharacters.find((item: unknown) => record(item)?.id === fields.id);
-        return { ...fields, photos: record(old)?.photos };
-      });
-      const references = Array.isArray(set.references) ? set.references.filter(reference => characterIds.has(record(reference)?.profileId)) : [];
-      const result = await send(target, 'PUT', { revision: a.revision, name: set.name, settings: { background: a.background, characters }, references });
-      return { ...result, data: educationView(result.data) };
-    }
-    case 'study.education_reference_add':
-    case 'study.education_reference_remove': {
-      const target=`/api/study-education/library/sets/${encode(a.id)}`;
-      const previous=record((await get(target)).data);
-      const set=record(previous?.set);
-      const settings=record(set?.settings);
-      if(!set||previous?.revision!==a.revision||!Array.isArray(settings?.characters)||!Array.isArray(set.references)||!settings.characters.some(item=>record(item)?.id===a.characterId))throw new ActionFailure('The selected set or character changed. Read the current education set.');
-      const references=[...set.references];
-      if(command.action==='study.education_reference_add'){
-        const image=await readerImage(host,a.attachment);
-        if(image.file.size>5*1024*1024)throw new ActionFailure('An education reference image exceeds 5 MB.');
-        const response=await upload('/api/study-education/library/reference',signal,'POST',image.file);
-        const saved=record(response.data)?.image;
-        if(typeof saved!=='string')throw new ActionFailure('The server did not return a validated reference photo.');
-        references.push({profileId:a.characterId,image:saved});
-      }else{
-        const positions=references.map((item,index)=>record(item)?.profileId===a.characterId?index:null).filter((index):index is number=>index!==null);
-        if(positions[Number(a.index)]===undefined)throw new ActionFailure('The requested character image does not exist.');
-        references.splice(positions[Number(a.index)],1);
-      }
-      const result=await send(target,'PUT',{...set,references,revision:a.revision});
-      return {...result,data:educationView(result.data)};
-    }
-    case 'study.comicai_settings': {
-      const result=await get('/api/study-education/comicai');const raw=record(result.data)?.url;
-      return {...result,data:{configured:Boolean(raw),endpoint:typeof raw==='string'?endpointLabel(raw):undefined}};
-    }
-    case 'study.comicai_set_url': {
-      const url=a.url===''?'':safeServerUrl(a.url);
-      const result=await send('/api/study-education/comicai','PUT',{url});
-      return {...result,data:{configured:Boolean(url),endpoint:url?endpointLabel(url):undefined}};
-    }
-    case 'study.episode_create': return send(`/api/study-education/library/sets/${encode(a.id)}/episodes`, 'POST', a.episode);
-    case 'study.episode_edit': return send(`/api/study-education/library/sets/${encode(a.id)}/episodes/${encode(a.episodeId)}`, 'PUT', a.episode);
-    case 'study.episode_delete': return send(`/api/study-education/library/sets/${encode(a.id)}/episodes/${encode(a.episodeId)}`, 'DELETE');
-    case 'study.education_delete': return send(`/api/study-education/library/sets/${encode(a.id)}`, 'DELETE');
-    case 'study.education_generation': return get(`/api/study-education/library/sets/${encode(a.id)}/generation`);
-    case 'study.education_generate': return send(`/api/study-education/library/sets/${encode(a.id)}/generate`, 'POST', { language: a.language, count: a.count, key: command.id });
-    case 'study.education_cancel': {
-      const result=await send(`/api/study-education/library/sets/${encode(a.id)}/generation/cancel`,'POST',{id:a.jobId});
-      return cancellationResult(result, a.jobId, 'education');
-    }
-    case 'study.education_retry': return send(`/api/study-education/library/sets/${encode(a.id)}/generation/retry`, 'POST', { id: a.jobId });
-    case 'study.batch_status': return get('/api/study-comics/batch');
-    case 'study.batch_start': {
-      const entries = (await get(`/api/tags/${encode(a.tag)}/books`)).data;
-      if (!Array.isArray(entries) || !entries.length || entries.some(item => !record(item) || record(item)?.driveFileId || typeof record(item)?.folder !== 'string' || typeof record(item)?.filename !== 'string')) {
-        throw new ActionFailure('The batch requires the exact current list of tagged local books.');
-      }
-      const books = entries.map(item => ({ folder: record(item)?.folder, filename: record(item)?.filename }));
-      return send('/api/study-comics/batch', 'POST', { action: 'start', tag: a.tag, setId: a.setId, language: a.language, books });
-    }
-    case 'study.batch_control': {
-      const result=await send('/api/study-comics/batch','POST',{action:a.action,id:a.id});
-      const batch = record(record(result.data)?.batch);
-      if (!batch || batch.id !== a.id) return { ...result, receiptStatus: 'unknown', message: '응답의 일괄 작업 번호를 확인해 주세요.' };
-      const reached = a.action === 'pause' ? batch.status === 'paused' : a.action === 'resume' && batch.status === 'running';
-      return { ...result, receiptStatus: reached ? 'done' : 'pending' };
-    }
-    case 'study.batch_retry_section': return send('/api/study-comics/batch', 'POST', { ...a, action: 'retrySection', refreshSource: a.refreshSource || undefined });
-    case 'study.batch_retry_preparation': return send('/api/study-comics/batch', 'POST', { ...a, action: 'retryPreparation' });
     default: throw new ActionFailure('This action has no browser implementation.');
   }
 }
@@ -718,8 +607,8 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
 const confirmationActions = new Set([
   'library.delete_folder', 'library.delete_book', 'library.bulk_change', 'tags.delete', 'tags.delete_all', 'tags.auto_folder',
   'tag_folders.remove', 'calendar.delete_plan', 'sharing.send_book', 'sharing.send_tag', 'sharing.revoke', 'sharing.dismiss', 'drive.remove_mount',
-  'drive.remove_account', 'drive.clip_delete', 'clips.delete', 'study.education_delete', 'study.episode_delete', 'study.education_reference_remove',
-  'study.batch_start', 'settings.server_delete', 'settings.model_candidate_delete', 'settings.mcp_delete', 'settings.mcp_create',
+  'drive.remove_account', 'drive.clip_delete', 'clips.delete',
+  'settings.server_delete', 'settings.model_candidate_delete', 'settings.mcp_delete', 'settings.mcp_create',
 ]);
 export const needsApproval = (command: LibrarianCommand) => confirmationActions.has(command.action) ||
   command.action === 'settings.mcp_select' && command.args.enabled === true;
@@ -731,7 +620,7 @@ const BULK_TITLES: Record<string, (args: JsonRecord) => string> = {
 };
 const ARG_LABELS: Record<string, string> = {
   folder: '폴더', filename: '파일', name: '이름', tag: '태그', from: '이전', to: '이후', newName: '새 이름',
-  id: 'ID', episodeId: '에피소드 ID', mountId: '드라이브 ID', serverId: '서버 ID', role: '역할', characterId: '캐릭터 ID',
+  id: 'ID', mountId: '드라이브 ID', serverId: '서버 ID', role: '역할',
 };
 const DELETED_FILES_NOTE = '삭제한 파일은 되돌릴 수 없습니다.';
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];

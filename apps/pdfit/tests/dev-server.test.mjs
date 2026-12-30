@@ -8,7 +8,6 @@ import { accountRuntimeConfig, requireGuestWithoutBackgroundTasks } from '../dis
 import { pdfitBackgroundTasksEnabled, readPdfitTaskSchedulerEnvironment, createPdfitTaskScheduler } from '../../../packages/pdfit/dist/server/tasks/backgroundTasks.js';
 import { TaskScheduler } from '../../../packages/pdfit/dist/server/tasks/taskScheduler.js';
 import { createRegistrationScans } from '../../../packages/pdfit/dist/server/ocr/registrationScans.js';
-import { createStudyBatchRouter } from '../../../packages/pdfit/dist/server/study-comic/batchRouter.js';
 import { DEV_ORIGIN, devEnvTemplate, devEnvironment, devEnvironmentProblems, parseEnvFile } from '../../../scripts/dev-server.mjs';
 
 const base = { BOOKS_ROOT: path.resolve('books') };
@@ -101,24 +100,6 @@ test('the registration backlog is drained only by a process that plans', async (
   });
 });
 
-test('a process that does not plan stores a study batch and leaves its work alone', async () => {
-  const running = { id: 'b1', status: 'running', books: [{ stage: 'ocr' }, { stage: 'comic' }] };
-  const mount = async () => {
-    const submitted = [];
-    const activity = [];
-    const scheduler = { register() {}, start() {}, status: () => ({ types: [] }), submit: type => { submitted.push(type); return 'queued'; } };
-    createStudyBatchRouter({
-      store: { batchPool: { query: async () => ({ rows: [{ body: running }] }) } },
-      education: { library: { list: async () => [] } }, onBatchActivity: active => activity.push(active),
-    }, {}, {}, {}, scheduler);
-    await tick();
-    await tick();
-    return { submitted, activity };
-  };
-  assert.deepEqual(await withSwitch('off', mount), { submitted: [], activity: [false] });
-  assert.deepEqual(await withSwitch(undefined, mount), { submitted: ['study-batch-prepare', 'study-batch-comic'], activity: [true] });
-});
-
 test('dev.env keeps UNC paths and the launcher refuses unsafe settings', () => {
   const root = path.resolve('dev-root');
   const values = parseEnvFile(['\uFEFF# comment', 'BOOKS_ROOT=\\\\192.168.0.13\\usbshare1\\이북', 'BOOKS_ROOT_NAME = "이북"', '', 'PGPORT=15432'].join('\r\n'));
@@ -133,7 +114,6 @@ test('dev.env keeps UNC paths and the launcher refuses unsafe settings', () => {
   refused({ PDFIT_BACKGROUND_TASKS: undefined }, /PDFIT_BACKGROUND_TASKS=off is required/);
   refused({ PDFIT_MAINTENANCE_PORT: '15204' }, /PDFIT_MAINTENANCE_PORT belongs/);
   refused({ PDFIT_POSTGRES_ADMIN_PASSWORD_FILE: 'C:\\secret.txt' }, /PDFIT_POSTGRES_ADMIN_PASSWORD_FILE belongs/);
-  refused({ PDFIT_COMICAI_API_TOKEN: 'x' }, /PDFIT_COMICAI_API_TOKEN/);
   refused({ PDFIT_GENERATED_ROOT: path.resolve('elsewhere') }, /PDFIT_GENERATED_ROOT must be a folder inside/);
   refused({ PDFIT_ACCOUNT_DATA: root }, /PDFIT_ACCOUNT_DATA must be a folder inside/);
   refused({ SERVER_PORT: '15203' }, /SERVER_PORT must be 15293/);
@@ -141,8 +121,8 @@ test('dev.env keeps UNC paths and the launcher refuses unsafe settings', () => {
   assert.deepEqual(devEnvironmentProblems({ ...safe, PGHOST: '127.0.0.1', PDFIT_BACKGROUND_TASKS: 'on' }, root), [],
     'a database on this PC may run background tasks');
 
-  const env = devEnvironment(safe, { PATH: 'p', PDFIT_COMICAI_API_TOKEN: 'leak', PGPASSWORD: 'leak', PDFIT_MAINTENANCE_PORT: '15204', SERVER_PORT: '15203' }, root);
-  assert.deepEqual([env.PATH, env.PDFIT_COMICAI_API_TOKEN, env.PGPASSWORD, env.PDFIT_MAINTENANCE_PORT], ['p', undefined, undefined, undefined]);
+  const env = devEnvironment(safe, { PATH: 'p', PDFIT_UNUSED_TOKEN: 'leak', PGPASSWORD: 'leak', PDFIT_MAINTENANCE_PORT: '15204', SERVER_PORT: '15203' }, root);
+  assert.deepEqual([env.PATH, env.PDFIT_UNUSED_TOKEN, env.PGPASSWORD, env.PDFIT_MAINTENANCE_PORT], ['p', undefined, undefined, undefined]);
   assert.deepEqual([env.SERVER_PORT, env.PDFIT_STANDALONE_PORT, env.PDFIT_LISTEN_HOST, env.PDFIT_AUTH_ORIGIN], ['15293', '15293', '127.0.0.1', DEV_ORIGIN]);
   const config = accountRuntimeConfig(env);
   assert.deepEqual([config.port, config.baseURL, config.listenHost, config.remoteDatabase, config.maintenancePort, config.generatedRoot],

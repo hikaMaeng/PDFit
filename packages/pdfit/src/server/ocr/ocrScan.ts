@@ -411,7 +411,7 @@ export function createOcrScan(options: ScanOptions) {
   };
 }
 
-// All entry points (reader, registration and study batch) use the same claim.
+// All entry points (reader and registration) use the same claim.
 // Keep the synchronous dispatcher private to this process, including its timers.
 export function coordinateScans(local: ReturnType<typeof createOcrScan>, ledger: import('../postgres/ocrRuns.js').OcrRuns,
   log: (message: string) => void) {
