@@ -1,6 +1,8 @@
 import { purple } from '@mui/material/colors';
 import type { Theme } from '@mui/material/styles';
-import type { SavedScanPages, ScanPageJob } from '../../model/ocrScanModel.js';
+import type { SpeechPageProgress } from '../../../common/protocol/ocr/scan.js';
+import type { PdfitI18n } from '../../i18n/usePdfitI18n.js';
+import type { PageStatus } from '../PdfGpuViewer/pageScrollbarStatus.js';
 import { scanKeys } from './resource.js';
 
 export const pageStatusKeys = {
@@ -20,19 +22,11 @@ export function scanPageColor(status: ScanPageStatus, theme: Theme): string {
   return theme.palette[pageStatusColors[status]].main;
 }
 
-export function scanPageStatuses(pages: SavedScanPages | null, job: ScanPageJob | null) {
-  const queue = job?.status === 'running' ? job.scanQueue : undefined;
-  const nextPage = queue?.nextPage;
-  const queueEnd = job?.endPage ?? job?.pageCount ?? 0;
-  const retries = new Set(queue?.retryPages);
-
-  return (page: number): ScanPageStatus | undefined => {
-    const modelPhase = job?.modelPages?.[page];
-    if (modelPhase === 'running') return 'inferring';
-    const saved = pages?.get(page - 1);
-    if (saved) return saved;
-    if ((job?.status === 'running' && modelPhase === 'queued') || retries.has(page)
-      || (nextPage != null && page >= nextPage && page <= queueEnd)) return 'queued';
-    return pages ? 'unsaved' : undefined;
-  };
+export function describePageStatus(status: PageStatus, progress: SpeechPageProgress | undefined,
+  t: PdfitI18n['t'], number: Intl.NumberFormat) {
+  if (status !== 'script' && status !== 'partial' && status !== 'audio') return t(pageStatusKeys[status]);
+  if (!progress) return;
+  const count = t(status === 'audio' ? scanKeys.audioReady : scanKeys.audio,
+    { ready: number.format(progress.ready), total: number.format(progress.total) });
+  return status === 'script' ? [t(scanKeys.script), count].join(' · ') : count;
 }

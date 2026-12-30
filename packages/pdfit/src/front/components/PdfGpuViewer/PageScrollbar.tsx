@@ -2,7 +2,7 @@ import { Box } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import { memo, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { pageStatusKeys } from '../ViewerToolbar/scanPageAppearance.js';
+import { describePageStatus } from '../ViewerToolbar/scanPageAppearance.js';
 import { indicatorColor, runs, usePageScan, type LaneValue, type PageRun, type PageIndicators } from '../ViewerToolbar/pageIndicators.js';
 import { favoriteInk } from '../../../common/protocol/favoritePages.js';
 import { useFavoritePages } from '../page-favorites/index.js';
@@ -68,12 +68,7 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
 
   function describeStatus(page: number) {
     const status = statusAt(page);
-    if (status !== 'script' && status !== 'partial' && status !== 'audio') return status && t(pageStatusKeys[status]);
-    const progress = speech?.get(page - 1);
-    if (!progress) return;
-    const count = t(status === 'audio' ? RSC.scrollbarAudioReady : RSC.scrollbarAudio,
-      { ready: number.format(progress.ready), total: number.format(progress.total) });
-    return status === 'script' ? [t(RSC.scrollbarScript), count].join(' · ') : count;
+    return status && describePageStatus(status, speech?.get(page - 1), t, number);
   }
 
   function describe(page: number) {

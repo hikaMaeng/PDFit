@@ -420,7 +420,19 @@ The **Default OCR model** row sets the number of OCR requests that can run at on
 
 A document has one active scan shared by every viewer of that document. In a manual scan, a retryable failure goes to the back of the queue up to three times. When the model is still loading or the connection drops, OCR briefly waits before sending more images. Invalid requests and pages that hit an OCR output or time limit leave the queue. Cancelling the scan removes waiting model calls and disconnects active ones. A restart clears active manual jobs and keeps saved OCR results for the next scan.
 
-Open **Pages** to see the status of every page. Green (**Done**) marks saved text. Purple (**No text**) marks saved empty OCR results, including pages marked manually. Gray (**Unscanned**) marks pages with no saved OCR result. Amber (**Queued**) marks pages waiting for a scan slot, retry, or AI worker. Blue (**Running**) marks active model requests. Hover over a shortened scan message to read it in full. Use the refresh button to retry loading page status. Select a page number to close the dialog and jump to that page, even while its status is loading. See the [scan API](../../../packages/pdfit/docs/api.md#document-scan).
+Open **Pages** to check each page. The page numbers use the same colors as the slider and scrollbar.
+
+| Legend | Color | Page status |
+| --- | --- | --- |
+| Unscanned | Gray | No saved OCR result |
+| Queued | Amber | Waiting for a scan slot, retry, or AI worker |
+| Scanning | Blue | The model is reading the page |
+| No text | Purple | Empty OCR result, including pages marked manually |
+| Done | Green | Saved text |
+| Script ready | Pink or orange | Pink for the script alone, orange when some sentences have audio |
+| Audio ready | Cyan | Every sentence has audio for the current voice settings |
+
+Hover over a page number to see how many sentences have audio. Hover over a shortened scan message to read it in full. Use the refresh button to retry loading page status. Select a page number to close the dialog and jump to that page, even while its status is loading. See the [scan API](../../../packages/pdfit/docs/api.md#document-scan).
 
 ## Background tasks
 

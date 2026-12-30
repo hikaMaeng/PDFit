@@ -5,13 +5,13 @@ import type { CommentBook } from '../../../common/protocol/book-comments/index.j
 import type { OcrScanBook } from '../../api/ocr.js';
 import { BookCommentPages, emptyBookCommentPages } from '../../model/bookCommentPages.js';
 import { getOcrScanModel } from '../../model/ocrScanModel.js';
-import { scanPageColor, scanPageStatuses } from './scanPageAppearance.js';
-import { pageScrollbarStatus } from '../PdfGpuViewer/pageScrollbarStatus.js';
+import { scanPageColor } from './scanPageAppearance.js';
+import { pageStatuses, type PageStatus } from '../PdfGpuViewer/pageScrollbarStatus.js';
 
 const emptySubscribe = () => () => {};
 const emptyStatus = () => null;
 
-export type LaneValue = 'clip' | 'comment' | 'annotation' | NonNullable<ReturnType<typeof pageScrollbarStatus>>;
+export type LaneValue = 'clip' | 'comment' | 'annotation' | PageStatus;
 export type PageRun<T> = { value: T; start: number; end: number };
 
 export function runs<T extends LaneValue>(pageCount: number, valueAtPage: (page: number) => T | undefined) {
@@ -68,10 +68,7 @@ export type PageIndicators = {
 
 export function usePageScan(scan: PageIndicators['scan'], pageCount: number) {
   const markers = useSyncExternalStore(scan?.subscribe ?? emptySubscribe, scan?.getPageStatus ?? emptyStatus, emptyStatus);
-  const statusAt = useMemo(() => {
-    const scanStatus = scanPageStatuses(markers?.pages ?? null, markers?.job ?? null);
-    return (page: number) => pageScrollbarStatus(scanStatus(page), markers?.speech?.get(page - 1));
-  }, [markers]);
+  const statusAt = useMemo(() => pageStatuses(markers), [markers]);
   const scanRuns = useMemo(() => markers ? runs(pageCount, statusAt) : [], [markers, pageCount, statusAt]);
   return { speech: markers?.speech, statusAt, scanRuns };
 }

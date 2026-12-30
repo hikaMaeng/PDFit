@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { popupPreview } from '../dist/front/hooks/useViewerPopupGeometry.js';
 import { getOcrScanModel } from '../dist/front/model/ocrScanModel.js';
-import { pageScrollbarStatus } from '../dist/front/components/PdfGpuViewer/pageScrollbarStatus.js';
+import { scanKeys, toolbarLabels } from '../dist/front/components/ViewerToolbar/resource.js';
+import { pdfitMessage } from '../dist/front/i18n/messages.js';
+import { pageScrollbarStatus, pageStatuses } from '../dist/front/components/PdfGpuViewer/pageScrollbarStatus.js';
 import { StudyComicQueue } from '../dist/front/components/study-comic/queue.js';
 
 test('drag previews share a frame, restore inline styles and cancel pending work', t => {
@@ -69,13 +71,30 @@ test('the scrollbar preserves OCR states until a page has saved text and a nonem
   assert.equal(pageScrollbarStatus('saved', { pageIndex: 0, total: 0, ready: 0 }), 'saved');
 });
 
+test('Pages lists seven stages in reading order and shares navigation markers, including partial audio', () => {
+  assert.equal(toolbarLabels.pages, 'Pages');
+  assert.deepEqual(scanKeys.legend.map(([stage, key]) => [stage, pdfitMessage('ko', key)]), [
+    ['unsaved', '미스캔'], ['queued', '큐'], ['inferring', '스캔중'], ['blank', '없음'],
+    ['saved', '완료'], ['script', '낭독준비'], ['audio', '음성준비'],
+  ]);
+  const markers = {
+    job: { status: 'running', modelPages: { 2: 'queued', 3: 'running' } },
+    pages: new Map([[2, 'saved'], [3, 'blank'], [4, 'saved'], [5, 'saved'], [6, 'saved'], [7, 'saved']]),
+    speech: new Map([0, 1, 2, 3, 5, 6, 7].map(pageIndex =>
+      [pageIndex, { pageIndex, total: 2, ready: pageIndex < 5 ? 2 : pageIndex - 5 }])),
+  };
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(pageStatuses(markers)),
+    ['unsaved', 'queued', 'inferring', 'blank', 'saved', 'script', 'partial', 'audio']);
+  assert.equal(pageStatuses(null)(1), undefined);
+});
+
 test('one scrollbar lane follows speech generation and deletion without changing OCR controls', async t => {
   const saved = { pages: [0, 1], blankPages: [] };
   t.mock.method(globalThis, 'fetch', async () => Response.json(saved));
   const model = getOcrScanModel('render', 'speech.pdf', '1');
   await model.refreshPages();
   const pages = model.getPageStatus().pages;
-  const stage = (markers, index) => pageScrollbarStatus(markers.pages.get(index), markers.speech.get(index));
+  const stage = (markers, index) => pageStatuses(markers)(index + 1);
   assert.equal(stage(model.getPageStatus(), 1), 'saved');
   for (const [ready, expected] of [[0, 'script'], [1, 'partial'], [2, 'audio'], [1, 'partial'], [0, 'script']]) {
     saved.speechPages = [{ pageIndex: 1, ready, total: 2 }];

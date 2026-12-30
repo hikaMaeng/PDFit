@@ -59,7 +59,6 @@ export const backgroundKeys = {
 } as const;
 
 export const scanKeys = {
-  status: 'scanStatus',
   estimate: 'scanEstimate',
   start: 'scanStart',
   preparing: 'scanPreparing',
@@ -84,12 +83,18 @@ export const scanKeys = {
   pageQueued: 'scanPageQueued',
   pageInferring: 'scanPageInferring',
   pageStatus: 'scanPageStatus',
+  script: 'viewer.ocr.speech.script.label',
+  audio: 'viewer.scrollbar.audio.status',
+  audioReady: 'viewer.scrollbar.audioReady.status',
+  scriptHint: 'scanLegendScriptHint',
   legend: [
-    ['saved', 'scanLegendDone'],
+    ['unsaved', 'scanUnscanned'],
     ['queued', 'scanLegendQueue'],
     ['inferring', 'scanLegendRunning'],
     ['blank', 'scanLegendBlank'],
-    ['unsaved', 'scanUnscanned'],
+    ['saved', 'scanLegendDone'],
+    ['script', 'scanLegendScript'],
+    ['audio', 'scanLegendAudio'],
   ],
   goToPage: 'viewer.ocr.goToPage.button',
 } as const;

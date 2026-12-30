@@ -1,14 +1,14 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
-import { memo, useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, Tooltip, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import type { ViewerPanel } from '../../model/viewerPanel.js';
 import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
 import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
-import { isOcrScanActive, type OcrScanJob } from '../../../common/protocol/ocr/scan.js';
+import { isOcrScanActive, type OcrScanJob, type SpeechPageProgress } from '../../../common/protocol/ocr/scan.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { getOcrScanModel, type SavedScanPages, type ScanPageJob } from '../../model/ocrScanModel.js';
+import { getOcrScanModel, type PageStatusSnapshot } from '../../model/ocrScanModel.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
@@ -17,17 +17,31 @@ import { scanKeys, toolbarLabels } from './resource.js';
 import { ToolbarButton } from './ToolbarButton.js';
 import { scanFeedback } from './scanFeedback.js';
 import type { AssistantPanelRegistrar } from '../../assistantHost.js';
-import { pageStatusKeys, scanPageColor, scanPageStatuses, type ScanPageStatus } from './scanPageAppearance.js';
+import { describePageStatus } from './scanPageAppearance.js';
+import { indicatorColor } from './pageIndicators.js';
+import { pageStatuses, type PageStatus } from '../PdfGpuViewer/pageScrollbarStatus.js';
 
-function statusStyle(status: ScanPageStatus | undefined) {
+function statusStyle(status: PageStatus | undefined) {
   return {
     border: '1px solid', textAlign: 'center',
-    borderColor: (theme: Theme) => status ? scanPageColor(status, theme) : theme.palette.divider,
+    borderColor: (theme: Theme) => status ? indicatorColor(status, theme) : theme.palette.divider,
     bgcolor: (theme: Theme) => {
       if (!status) return 'transparent';
-      return status === 'unsaved' ? theme.palette.action.hover : alpha(scanPageColor(status, theme), 0.16);
+      return status === 'unsaved' ? theme.palette.action.hover : alpha(indicatorColor(status, theme), 0.16);
     },
   } as const;
+}
+
+// A script is ready both before the first audio clip and while some clips are still missing.
+function scriptLegendStyle(theme: Theme) {
+  const script = indicatorColor('script', theme);
+  const partial = indicatorColor('partial', theme);
+  return {
+    border: '1px solid transparent',
+    background: `linear-gradient(to right, ${alpha(script, 0.16)} 50%, ${alpha(partial, 0.16)} 50%) padding-box,
+      linear-gradient(${theme.palette.background.paper} 0 0) padding-box,
+      linear-gradient(to right, ${script} 50%, ${partial} 50%) border-box`,
+  };
 }
 
 const legendSx = {
@@ -35,13 +49,16 @@ const legendSx = {
   '& > span': { borderRadius: 0.5, px: { xs: '2px', sm: 0.5 }, py: '2px', fontSize: { xs: '10px', sm: '12px' }, lineHeight: 1.25 },
 } as const;
 
-const ScanPageCell = memo(function ScanPageCell({ page, status, onSelectPage }: {
+const ScanPageCell = memo(function ScanPageCell({ page, status, progress, number, onSelectPage }: {
   page: number;
-  status?: ScanPageStatus;
+  status?: PageStatus;
+  progress?: SpeechPageProgress;
+  number: Intl.NumberFormat;
   onSelectPage: (page: number) => void;
 }) {
   const { t } = usePdfitI18n();
-  const label = status ? t(scanKeys.pageStatus, { page, status: t(pageStatusKeys[status]) }) : t(scanKeys.goToPage, { page });
+  const description = status && describePageStatus(status, progress, t, number);
+  const label = description ? t(scanKeys.pageStatus, { page, status: description }) : t(scanKeys.goToPage, { page });
   return <li>
     <ButtonBase aria-label={label} title={label} onClick={() => onSelectPage(page)} sx={{
       ...statusStyle(status), width: '100%', borderRadius: 0.5, py: '1px',
@@ -51,14 +68,15 @@ const ScanPageCell = memo(function ScanPageCell({ page, status, onSelectPage }: 
   </li>;
 });
 
-const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, onSelectPage }: {
+const ScanPageGrid = memo(function ScanPageGrid({ pageCount, markers, title, onSelectPage }: {
   pageCount: number;
-  pages: SavedScanPages | null;
-  job: ScanPageJob | null;
+  markers: PageStatusSnapshot;
   title: string;
   onSelectPage: (page: number) => void;
 }) {
-  const pageStatus = scanPageStatuses(pages, job);
+  const { language } = usePdfitI18n();
+  const number = useMemo(() => new Intl.NumberFormat(language, { useGrouping: false }), [language]);
+  const pageStatus = pageStatuses(markers);
 
   return <Box component="ul" role="list" aria-labelledby={title} sx={{
     display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(30px, 1fr))', gap: '3px', listStyle: 'none', m: 0, p: 0,
@@ -67,15 +85,15 @@ const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, 
   }}>
     {Array.from({ length: pageCount }, (_, index) => {
       const page = index + 1;
-      return <ScanPageCell key={page} page={page} status={pageStatus(page)} onSelectPage={onSelectPage} />;
+      return <ScanPageCell key={page} page={page} status={pageStatus(page)} progress={markers.speech?.get(index)}
+        number={number} onSelectPage={onSelectPage} />;
     })}
   </Box>;
 });
 
-function ScanPagesDialog({ pageCount, pages, job, jobFailed, pagesFailed, pagesNotice, notice, failure, onRefresh, onClose, onSelectPage }: {
+function ScanPagesDialog({ pageCount, markers, jobFailed, pagesFailed, pagesNotice, notice, failure, onRefresh, onClose, onSelectPage }: {
   pageCount: number;
-  pages: SavedScanPages | null;
-  job: ScanPageJob | null;
+  markers: PageStatusSnapshot;
   jobFailed: boolean;
   pagesFailed: boolean;
   pagesNotice: string | null;
@@ -89,7 +107,6 @@ function ScanPagesDialog({ pageCount, pages, job, jobFailed, pagesFailed, pagesN
   const title = useId();
   const { paperRef, titleBarProps } = useViewerPopupOffset(true);
 
-  const status = t(scanKeys.status);
   const statusText = [
     notice,
     failure === 'unavailable' ? t(scanKeys.unavailable) : null,
@@ -104,8 +121,8 @@ function ScanPagesDialog({ pageCount, pages, job, jobFailed, pagesFailed, pagesN
       display: 'flex', alignItems: 'center', flexShrink: 0, gap: { xs: '3px', sm: 0.75 },
       pl: { xs: 1, sm: 2 }, paddingRight: VIEWER_POPUP_CLOSE_INSET, py: 0.5,
     }}>
-      <Typography id={title} component="h2" variant="h6" noWrap title={status} dir="auto"
-        sx={{ minWidth: 0, textAlign: 'left', fontSize: { xs: '0.8125rem', sm: '1.25rem' } }}>{status}</Typography>
+      <Typography id={title} component="h2" variant="h6" noWrap lang="en" translate="no"
+        sx={{ flexShrink: 0, textAlign: 'left', fontSize: { xs: '0.8125rem', sm: '1.25rem' } }}>{toolbarLabels.pages}</Typography>
       <Typography component="span" variant="caption" role="status" noWrap dir="auto" title={jobFailed ? undefined : statusText || undefined}
         color="text.secondary" sx={{
           flex: '1 1 0', minWidth: 0, textAlign: 'left', fontSize: { xs: '0.6875rem', sm: '0.75rem' },
@@ -114,7 +131,8 @@ function ScanPagesDialog({ pageCount, pages, job, jobFailed, pagesFailed, pagesN
       </Typography>
       <Box sx={legendSx}>
         {scanKeys.legend.map(([state, label]) => <Typography key={state} variant="caption" dir="auto"
-          sx={statusStyle(state)}>{t(label)}</Typography>)}
+          title={state === 'script' ? t(scanKeys.scriptHint) : undefined}
+          sx={state === 'script' ? scriptLegendStyle : statusStyle(state)}>{t(label)}</Typography>)}
       </Box>
       <ViewerPopupRefreshButton onRefresh={onRefresh} />
       <ViewerPopupCloseButton size="medium" onClose={onClose} />
@@ -125,7 +143,7 @@ function ScanPagesDialog({ pageCount, pages, job, jobFailed, pagesFailed, pagesN
         : pagesNotice && <Typography role="status" variant="body2" color="text.secondary" sx={{ mb: 1 }}>
         {pagesNotice}
       </Typography>}
-      <ScanPageGrid pageCount={pageCount} pages={pagesFailed ? null : pages} job={job} title={title} onSelectPage={onSelectPage} />
+      <ScanPageGrid pageCount={pageCount} markers={markers} title={title} onSelectPage={onSelectPage} />
     </DialogContent>
   </Dialog>;
 }
@@ -177,12 +195,11 @@ function ActiveScanPagesDialog({ id, pages, modelPages, notice, failed, onRefres
 }
 
 export const ScanPagesButton = memo(function ScanPagesButton({ folder, filename, revision, panel }: OcrScanBook & { panel: ViewerPanel }) {
-  const { t } = usePdfitI18n();
   const model = getOcrScanModel(folder, filename, revision);
   const open = useSyncExternalStore(panel.subscribe, panel.isOpen, panel.isOpen);
   const getError = () => model.failed || model.pagesFailed || model.job?.status === 'failed' || model.job?.status === 'stopping';
   const error = useSyncExternalStore(model.subscribe, getError, getError);
-  return <ToolbarButton icon={<GridViewOutlinedIcon />} caption={toolbarLabels.pages} label={t(scanKeys.status)}
+  return <ToolbarButton icon={<GridViewOutlinedIcon />} caption={toolbarLabels.pages} label={toolbarLabels.pages}
     color={error ? 'error' : 'default'} aria-haspopup="dialog" aria-expanded={open}
     data-testid="viewer-pages-open" onClick={panel.open} />;
 });
@@ -267,8 +284,8 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
         onClick={() => { if (job) void model.change({ id: job.id }); }}>{t('cancel')}</Button>
     </> : startPage !== null && <ToolbarButton icon={<DocumentScannerOutlinedIcon />} caption={toolbarLabels.scan}
       label={t(scanKeys.start)} data-testid="viewer-scan-start" onClick={() => void model.change({ startPage })} />}
-    {dialogOpen && <ScanPagesDialog pageCount={pageCount} pages={pages} pagesFailed={pagesFailed} pagesNotice={pagesNotice}
-      onRefresh={model.refreshStatus} job={model.getPageStatus().job} jobFailed={error}
+    {dialogOpen && <ScanPagesDialog pageCount={pageCount} markers={model.getPageStatus()} pagesFailed={pagesFailed} pagesNotice={pagesNotice}
+      onRefresh={model.refreshStatus} jobFailed={error}
       notice={notice ?? (active ? progressLabel : null)} failure={currentJob?.failure} onClose={panel.close}
       onSelectPage={selectScanPage} />}
     {activeDialogOpen && <ActiveScanPagesDialog id={activeDialogId} pages={activePages} modelPages={currentJob?.modelPages}

@@ -15,7 +15,7 @@ function savedPageStatuses({ pages, blankPages }: OcrScanPages): SavedScanPages 
 }
 
 export type ScanPageJob = Pick<OcrScanJob, 'status' | 'endPage' | 'pageCount' | 'scanQueue' | 'modelPages'>;
-interface PageStatusSnapshot {
+export interface PageStatusSnapshot {
   pages: SavedScanPages | null;
   job: ScanPageJob | null;
   speech: ReadonlyMap<number, SpeechPageProgress> | null;
