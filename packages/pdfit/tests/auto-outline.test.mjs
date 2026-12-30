@@ -87,6 +87,15 @@ test('preview stays private until save, checks the original and refuses concurre
   assert.equal(model.result.entries, original);
 });
 
+test('a nearby verified page resolves a short OCR omission but printed numbers alone never link', async () => {
+  const pages = {
+    1: '목차\nChapter 3 변환 이론 21\n기본 모형 21\n표현 변환의 학습 22\n추가 개념 23\n훈련 결과의 해석 24',
+    4: 'CHAPTER\n3\n변환 이론\n기본 모형', 5: '표현 변환 학습', 6: '다른 내용', 9: '훈련 결과 해석',
+  };
+  const result = await reader(pages)(undefined, undefined, { extracted() {} });
+  assert.deepEqual(result.entries.map(e => e.page), [4, 4, 5, null, null]);
+});
+
 test('missing text, read failure and cancellation leave a deleted outline intact', async () => {
   const model = new OutlineModel(reader({}), { load: async () => [] });
   await model.load();

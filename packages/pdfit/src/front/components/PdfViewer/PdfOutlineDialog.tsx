@@ -259,7 +259,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
         }}>
           <Box component="fieldset" disabled={changing} sx={{ m: 0, p: 0, border: 0, minWidth: 0 }}>
             {draft.map(({ id, entry }, index) => {
-              const section = entry ? comicSections.get(entry.key) : undefined;
+              const section = entry && !model.reviewingImport ? comicSections.get(entry.key) : undefined;
               return <Box key={id} data-testid="pdf-outline-edit-row" sx={{
                 display: 'grid', gridTemplateColumns: { xs: '1fr 1fr auto', sm: 'minmax(0, 1fr) 6rem 5rem auto' },
                 alignItems: 'center', gap: 1, mb: 2, contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 84px',

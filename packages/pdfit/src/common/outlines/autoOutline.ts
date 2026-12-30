@@ -75,6 +75,16 @@ function extract(pages: Map<number, string[]>, range: Range) {
     });
 }
 
+// Small OCR omissions (particles, transliterated vowels) must preserve the order of every other character.
+function omission(a: string, b: string) {
+  if (a.length === b.length) return false;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  if (long.length - short.length > Math.min(3, Math.floor(long.length / 6))) return false;
+  let i = 0;
+  for (const letter of long) if (letter === short[i]) i++;
+  return i === short.length;
+}
+
 // Index the titles once. Each page contributes at most one score per entry, even for repeated running heads.
 function matcher(rows: OutlineTextRow[]) {
   const exact = new Map<string, number[]>(), sections = new Map<string, number[]>();
@@ -104,7 +114,10 @@ function matcher(rows: OutlineTextRow[]) {
     const record = (i: number, score: number) => found.set(i, Math.max(found.get(i) ?? 0, score));
     lines.forEach((line, at) => {
       if (line.length > 200) return;
-      for (const text of at + 1 < lines.length ? [line, line + lines[at + 1]] : [line]) {
+      const candidates = [line];
+      if (lines[at + 1]) candidates.push(line + lines[at + 1]);
+      if (/^(?:chapter|part|appendix|제)$/i.test(line) && lines[at + 2]) candidates.push(line + lines[at + 1] + lines[at + 2]);
+      for (const text of candidates) {
         const key = compact(text);
         const matches = exact.get(key);
         for (const i of matches ?? []) {
@@ -114,8 +127,10 @@ function matcher(rows: OutlineTextRow[]) {
         if (!matches && key.length >= 6 && !folio.test(text)) {
           for (const part of [key.slice(0, 3), key.slice(-3)]) {
             for (const i of fragments.get(part) ?? []) {
-              if (rows[i].index || Math.abs(key.length - titles[i].length) > 2) continue;
-              if (titleSimilarity(titles[i], key) >= 0.8) record(i, 1);
+              if (rows[i].index) continue;
+              const difference = Math.abs(key.length - titles[i].length);
+              if (difference <= 2 && titleSimilarity(titles[i], key) >= 0.8) record(i, 1);
+              else if (omission(key, titles[i])) record(i, 0.5);
             }
           }
         }
@@ -136,6 +151,20 @@ function matcher(rows: OutlineTextRow[]) {
 
   function resolve() {
     const entries = outlineTextEntries(rows);
+    // Page offsets can change between chapters. Only corroborate a weak text hit with a nearby direct match.
+    const printed = rows.map(row => Number(row.printed) || 0);
+    const supported = (i: number, page: number) => {
+      if (!printed[i]) return false;
+      for (let n = Math.max(0, i - 4); n <= Math.min(entries.length - 1, i + 4); n++) {
+        if (n === i || !printed[n] || hits[n].size !== 1) continue;
+        const expected = page + printed[n] - printed[i];
+        if ((hits[n].get(expected) ?? 0) >= 2) return true;
+      }
+      return false;
+    };
+    hits.forEach((pages, i) => {
+      for (const [page, score] of pages) if (score < 1 && !supported(i, page)) pages.delete(page);
+    });
     // Neighbouring unique headings bound repeated headings. Never use a printed page number as a PDF page.
     const bounds: number[] = [];
     let limit = Infinity;
