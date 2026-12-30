@@ -78,7 +78,6 @@ test('preview stays private until save, checks the original and refuses concurre
   for (const { id, entry } of model.draft) {
     form.set('title-' + id, entry.title);
     form.set('page-' + id, entry.page ?? '');
-    form.set('level-' + id, entry.depth + 1);
   }
   await model.save(form, 11);
   assert.deepEqual(writes[0].expected, original);
@@ -141,11 +140,81 @@ test('reviewed pages save once against a missing outline and reload in the same 
   for (const { id, entry } of model.draft) {
     form.set('title-' + id, entry.title);
     form.set('page-' + id, entry.page ?? '');
-    form.set('level-' + id, entry.depth + 1);
   }
   await Promise.all([model.save(form, 11), model.save(form, 11)]);
   assert.equal(writes, 1);
   assert.equal(model.mode, 'view');
   await model.load();
   assert.deepEqual(model.result.entries.map(e => e.page), [4, 5, 7, 8, 10, null]);
+});
+
+test('a row inserted below uses the live depth, keeps adjacent fields and saves in display order', async () => {
+  const original = [
+    { key: 'a', title: 'First', page: 1, depth: 0 },
+    { key: 'b', title: 'Next', page: null, depth: 1 },
+  ];
+  let saved;
+  const model = new OutlineModel(reader(book), {
+    load: async () => original,
+    save: async entries => { saved = entries; return true; },
+  });
+  await model.load();
+  model.edit();
+  const [first, next] = model.draft;
+  const form = new FormData();
+  form.set('title-' + first.id, 'Revised');
+  form.set('page-' + first.id, '2');
+  form.set('title-' + next.id, 'Next');
+  model.shiftDepth(0, 1);
+  model.insertBelow(0);
+  const added = model.draft[1];
+  assert.equal(added.depth, 1);
+  assert.equal(added.entry, undefined);
+  assert.equal(model.draft[2], next);
+  assert.equal(new Set(model.draft.map(row => row.id)).size, 3);
+  model.shiftDepth(0, -1);
+  form.set('title-' + added.id, 'Inserted');
+  form.set('page-' + added.id, '3');
+  await model.save(form, 11);
+  assert.deepEqual(saved, [
+    { key: '0', title: 'Revised', page: 2, depth: 0 },
+    { key: '1', title: 'Inserted', page: 3, depth: 1 },
+    { key: '2', title: 'Next', page: null, depth: 1 },
+  ]);
+});
+
+test('indentation stays in bounds and cancelled edits leave the source intact', async () => {
+  const original = [{ key: '1', title: 'Start', depth: 0, page: 1 }];
+  const model = new OutlineModel(reader(book), { load: async () => original });
+  await model.load();
+  model.edit();
+  model.shiftDepth(0, -1);
+  assert.equal(model.draft[0].depth, 0);
+  for (let i = 0; i < 33; i++) model.shiftDepth(0, 1);
+  model.insertBelow(0);
+  assert.deepEqual(model.draft.map(row => row.depth), [31, 31]);
+  model.removeRow(0);
+  model.removeRow(0);
+  assert.equal(model.draft.length, 1);
+  assert.equal(model.draft[0].entry, undefined);
+  assert.equal(model.draft[0].depth, 0);
+  model.cancel();
+  assert.equal(model.visibleOutline.entries.length, 1);
+  assert.equal(model.visibleOutline.entries[0].depth, 0);
+  assert.equal(model.visibleOutline.entries[0].title, 'Start');
+});
+
+test('the entry limit applies to insertion and a deleted row frees one slot', async () => {
+  const entries = Array.from({ length: 5000 }, (_, i) => ({ key: String(i), title: 'Item', depth: 1, page: 2 }));
+  const model = new OutlineModel(reader(book), { load: async () => entries });
+  await model.load();
+  model.edit();
+  model.insertBelow(0);
+  assert.equal(model.draft.length, 5000);
+  assert.equal(model.draft[1].entry, entries[1]);
+  model.removeRow(1);
+  model.insertBelow(0);
+  assert.equal(model.draft.length, 5000);
+  assert.equal(model.draft[1].entry, undefined);
+  assert.equal(model.draft[1].depth, 1);
 });

@@ -1,9 +1,10 @@
 # Constraints
 
 The shared [contents popup](api.md#table-of-contents-endpoints) exposes the named
-**Table of contents** dialog. **View log** toggles the `pdf-outline-progress`
-panel over the bottom of `pdf-outline-list`. **Build from text** opens the
-**Outline text** textbox. Imported drafts only enter storage after an explicit save.
+**Table of contents** dialog. Its title bar holds refresh, auto-generation,
+editing, reset and close. Each row in `pdf-outline-list` links to its PDF page
+when available. The editor exposes **Title** and **Page** by accessible name.
+The level buttons update the draft. **Save** commits the edits.
 
 The Free [page text popup](usage.md#page-text-popup) exposes the non-modal **OCR**
 dialog, a plain textarea named **Page text (Markdown)**, and named page arrows.
