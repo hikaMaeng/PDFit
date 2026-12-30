@@ -236,6 +236,10 @@ Select **Enter fullscreen** at the upper right to hide the title bar, top toolba
 
 The icon to the left of **Enter fullscreen** shows where the viewer read the PDF. Hover over it or focus it with Tab to see the source. The chip represents the in-memory cache, the storage icon represents the Docker disk cache, and the file icon represents the original file.
 
+Open **Display** next to **Image** to choose **1 Page** or **2 Pages** and toggle continuous scrolling with **Scroll**. In two-page view, turn on **Cover** to show the first page on its own.
+
+Choose **Fit Width** or **Fit Height**, use **Zoom −** or **Zoom +**, or enter a percentage and press Enter. The page updates while the dialog stays open. Drag the title bar to move the dialog. To close it, press Esc, click outside it, or use the close button.
+
 Open **Image** and turn on **Deskew** to correct a slight tilt in a scan. New documents open with Deskew off. Switching it on or off keeps your place.
 
 The toolbar below the document title uses small English captions under its icons. For a local PDF, a gray divider follows **Bot2** and marks the **OCR** and **Scan** group. The group stays together when the toolbar wraps. Select **OCR** for page text, summaries, and translation. To save the document, select **Download** immediately to the right of **Index**. Tooltips and accessible button names follow the interface language.

@@ -3,10 +3,12 @@ import type { ViewerBackgroundName } from '../../model/viewerBackgroundPreferenc
 
 export const VIEWER_FULLSCREEN_ENTER_BUTTON = 'viewer.fullscreen.enter.button';
 export const VIEWER_FULLSCREEN_EXIT_BUTTON = 'viewer.fullscreen.exit.button';
+export const VIEWER_DISPLAY_SETTINGS_BUTTON = 'viewer.display.settings.button';
 
 // Visible toolbar captions are English in every UI locale.
 export const toolbarLabels = {
   controls: 'viewer controls',
+  display: 'Display',
   single: '1 Page',
   double: '2 Pages',
   cover: 'Cover',

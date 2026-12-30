@@ -414,6 +414,7 @@ const rows = {
   fitWidth: ['Fit width', '가로 너비 맞춤', '适合宽度', 'Ajustar al ancho', 'चौड़ाई में फिट', 'ملاءمة العرض', 'Ajuster à la largeur', 'Ajustar à largura'],
   fitHeight: ['Fit height', '세로 높이 맞춤', '适合高度', 'Ajustar a la altura', 'ऊँचाई में फिट', 'ملاءمة الارتفاع', 'Ajuster à la hauteur', 'Ajustar à altura'],
   invertColors: ['Invert colors', '색상 반전', '反转颜色', 'Invertir colores', 'रंग उलटें', 'عكس الألوان', 'Inverser les couleurs', 'Inverter cores'],
+  'viewer.display.settings.button': ['Display settings', '화면 설정', '显示设置', 'Ajustes de visualización', 'डिस्प्ले सेटिंग', 'إعدادات العرض', 'Paramètres d’affichage', 'Configurações de exibição', 'Настройки отображения', 'Tetapan paparan', 'প্রদর্শন সেটিংস', '表示設定'],
   imageAdjustments: ['Image adjustments', '이미지 조정', '图像调整', 'Ajustes de imagen', 'छवि समायोजन', 'ضبط الصورة', 'Réglages de l’image', 'Ajustes de imagem'],
   'viewer.deskew.toggle.button': ['Deskew', '기울임 보정', '倾斜校正', 'Corregir inclinación', 'तिरछापन सुधारें', 'تصحيح الميل', 'Redresser', 'Corrigir inclinação', 'Выравнивание наклона', 'Koreksi kemiringan', 'পৃষ্ঠা সোজা করুন', '傾き補正'],
   'viewer.background.palette.button': ["Background color", "배경색", "背景颜色", "Color de fondo", "पृष्ठभूमि का रंग", "لون الخلفية", "Couleur de fond", "Cor do fundo", "Цвет фона", "Warna latar", "পটভূমির রং", "背景色"],
