@@ -25,7 +25,6 @@ type Props = {
   onOpenOutline: () => void;
   documentActions?: RenderViewerDocumentActions;
   onDownload?: () => void;
-  gestureControl?: ReactNode;
   pageOcrAction?: RenderViewerDocumentActions;
   scanBook?: OcrScanBook;
   indicators: PageIndicators;
@@ -40,7 +39,7 @@ type Props = {
 };
 
 export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
-  onColorAdjustmentsChange, outlinePanel, outlineId, onOpenOutline, documentActions, onDownload, gestureControl, pageOcrAction, scanBook, indicators, goToPage, setZoom, stepZoom, fit,
+  onColorAdjustmentsChange, outlinePanel, outlineId, onOpenOutline, documentActions, onDownload, pageOcrAction, scanBook, indicators, goToPage, setZoom, stepZoom, fit,
   changePageLayout, selectSpreadCover, toggleContinuousScroll, registerAssistantPanel }: Props) {
   const zoomValue = String(Math.round(zoom * 100));
   const isSpread = viewMode === 'spread';
@@ -79,7 +78,6 @@ export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, 
     colorAdjustments={colorAdjustments}
     onDownload={onDownload}
     documentActions={documentActions?.(page, pageCount)}
-    gestureControl={gestureControl}
     pageOcrAction={pageOcrAction?.(page, pageCount)}
     scanBook={scanBook} indicators={indicators}
     outlinePanel={outlinePanel}

@@ -1,8 +1,8 @@
 import { accountScopedName } from '../browserAccount.js';
-export type MediaInput = 'camera' | 'microphone';
+export type MediaInput = 'microphone';
 export type MediaIssue = 'https' | 'unsupported' | 'denied' | 'unavailable' | 'failed';
 
-export const mediaDeviceKind = { camera: 'videoinput', microphone: 'audioinput' } as const;
+export const mediaDeviceKind = { microphone: 'audioinput' } as const;
 const preferenceKey = (input: MediaInput) => accountScopedName(`pdfit.media.${input}.device`);
 
 export function selectedDevice(input: MediaInput): string | null {
@@ -26,9 +26,7 @@ export function captureIssue(error: unknown): MediaIssue {
   return 'failed';
 }
 
-export function openMediaInput(input: MediaInput, deviceId: string): Promise<MediaStream> {
+export function openMicrophone(deviceId: string): Promise<MediaStream> {
   const device = deviceId ? { deviceId: { exact: deviceId } } : {};
-  return navigator.mediaDevices.getUserMedia(input === 'camera'
-    ? { video: { ...device, width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 30, max: 30 } }, audio: false }
-    : { audio: device, video: false });
+  return navigator.mediaDevices.getUserMedia({ audio: device, video: false });
 }

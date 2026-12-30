@@ -613,12 +613,6 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
       const result=await send(`/api/settings/mcp/${encode(a.id)}`,'PATCH',{revision:a.revision,enabled:a.enabled,selected:a.selected});return {...result,data:safeMcp(result.data)};
     }
     case 'settings.mcp_delete': return send(`/api/settings/mcp/${encode(a.id)}`,'DELETE',{revision:a.revision});
-    case 'settings.gestures': return get('/api/settings/gestures');
-    case 'settings.gestures_save': {
-      const result=await send('/api/settings/gestures','PUT',{rules:a.rules});
-      await host.execute('host.gesture_refresh',{}).catch(()=>undefined);
-      return result;
-    }
     case 'study.jobs': return get('/api/study-comics/jobs' + query({ ids: Array.isArray(a.ids) ? a.ids.join(',') : undefined, active: a.active ? '1' : undefined }));
     case 'study.cancel_job': {
       const result=await send(`/api/study-comics/jobs/${encode(a.id)}`,'DELETE');

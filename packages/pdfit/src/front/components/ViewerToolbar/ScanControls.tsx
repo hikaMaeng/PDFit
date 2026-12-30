@@ -1,7 +1,9 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
-import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, Tooltip, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
+import type { ViewerPanel } from '../../model/viewerPanel.js';
+import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
 import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
 import { isOcrScanActive, type OcrScanJob } from '../../../common/protocol/ocr/scan.js';
 import type { OcrScanBook } from '../../api/ocr.js';
@@ -12,6 +14,7 @@ import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButt
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { scanKeys, toolbarLabels } from './resource.js';
+import { ToolbarButton } from './ToolbarButton.js';
 import { scanFeedback } from './scanFeedback.js';
 import type { AssistantPanelRegistrar } from '../../assistantHost.js';
 import { pageStatusKeys, scanPageColor, scanPageStatuses, type ScanPageStatus } from './scanPageAppearance.js';
@@ -173,35 +176,46 @@ function ActiveScanPagesDialog({ id, pages, modelPages, notice, failed, onRefres
   </Dialog>;
 }
 
+export const ScanPagesButton = memo(function ScanPagesButton({ folder, filename, revision, panel }: OcrScanBook & { panel: ViewerPanel }) {
+  const { t } = usePdfitI18n();
+  const model = getOcrScanModel(folder, filename, revision);
+  const open = useSyncExternalStore(panel.subscribe, panel.isOpen, panel.isOpen);
+  const getError = () => model.failed || model.pagesFailed || model.job?.status === 'failed' || model.job?.status === 'stopping';
+  const error = useSyncExternalStore(model.subscribe, getError, getError);
+  return <ToolbarButton icon={<GridViewOutlinedIcon />} caption={toolbarLabels.pages} label={t(scanKeys.status)}
+    color={error ? 'error' : 'default'} aria-haspopup="dialog" aria-expanded={open}
+    data-testid="viewer-pages-open" onClick={panel.open} />;
+});
+
 // see apps/pdfit/docs/usage.md#document-scan
-export const ScanControls = memo(function ScanControls({ folder, filename, revision, pageCount, onNavigateToPage, registerAssistantPanel }: OcrScanBook & {
+export const ScanControls = memo(function ScanControls({ folder, filename, revision, pageCount, panel, onNavigateToPage, registerAssistantPanel }: OcrScanBook & {
+  panel: ViewerPanel;
   pageCount: number;
   onNavigateToPage: (page: number) => void;
   registerAssistantPanel?: AssistantPanelRegistrar;
 }) {
   const { t, language } = usePdfitI18n();
   const model = getOcrScanModel(folder, filename, revision);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const dialogOpen = useSyncExternalStore(panel.subscribe, panel.isOpen, panel.isOpen);
+  const getStartPage = () => model.firstUnscannedPage(pageCount);
+  const startPage = useSyncExternalStore(model.subscribe, getStartPage, getStartPage);
   const snapshot = dialogOpen ? model.getVersion : model.getControlsVersion;
   useSyncExternalStore(model.subscribe, snapshot, snapshot);
   const [activeDialogOpen, setActiveDialogOpen] = useState(false);
   useEffect(() => {
     const state = () => ({ open: dialogOpen, activeDialogOpen, job: model.getPageStatus().job, pending: model.pending });
     return registerAssistantPanel?.('scan', {
-      open: () => { setDialogOpen(true); return true; }, state,
-      close: () => { setDialogOpen(false); setActiveDialogOpen(false); return { ...state(), open: false, activeDialogOpen: false }; },
+      open: () => { panel.open(); return true; }, state,
+      close: () => { panel.close(); setActiveDialogOpen(false); return { ...state(), open: false, activeDialogOpen: false }; },
       refresh: async () => { await model.refreshStatus(); return state(); },
     });
-  }, [registerAssistantPanel, model, dialogOpen, activeDialogOpen]);
+  }, [registerAssistantPanel, model, panel, dialogOpen, activeDialogOpen]);
   useEffect(() => dialogOpen ? model.watchPages() : undefined, [dialogOpen, model]);
   const activeDialogId = useId();
-  const [pageInput, setPageInput] = useState('1');
   const { pending, failed, pages, pagesFailed } = model;
   const job = pending === 'start' ? null : model.job;
   const active = isOcrScanActive(job) || pending === 'start';
   const cancelling = job?.status === 'cancelling' || pending === 'cancel';
-  const startPage = Number(pageInput);
-  const validPage = Number.isSafeInteger(startPage) && startPage >= 1 && startPage <= pageCount;
   const error = failed || job?.status === 'failed' || job?.status === 'stopping';
   const { job: currentJob, notice, pagesNotice } = scanFeedback(job, {
     requestFailed: failed, pagesFailed, hasPages: pages !== null,
@@ -222,19 +236,10 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
   const formatTimePart = new Intl.NumberFormat(language, { useGrouping: false, minimumIntegerDigits: 2 });
   const timeText = `${formatTimePart.format(Math.floor(remainingSeconds / 60))}:${formatTimePart.format(remainingSeconds % 60)}`;
   const estimateLabel = t(scanKeys.estimate, { percent: percentText, time: timeText });
-  const selectScanPage = useCallback((page: number) => { setDialogOpen(false); onNavigateToPage(page); }, [onNavigateToPage]);
+  const selectScanPage = useCallback((page: number) => { panel.close(); onNavigateToPage(page); }, [onNavigateToPage, panel]);
 
   return <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 0.25 }}>
-    <Tooltip title={error ? notice : t(scanKeys.status)} arrow describeChild>
-      <IconButton size="small" color={error ? 'error' : 'default'} aria-label={t(scanKeys.status)} aria-haspopup="dialog" aria-expanded={dialogOpen}
-        onClick={() => setDialogOpen(true)} sx={{ minWidth: 36, minHeight: 36, px: 0.75, py: 0.25, borderRadius: 1 }}>
-        <Box component="span" sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
-          <DocumentScannerOutlinedIcon sx={{ fontSize: 17 }} />
-          <Box component="span" lang="en" translate="no" aria-hidden="true" sx={{ fontSize: '0.625rem', lineHeight: 1, fontWeight: 500 }}>{toolbarLabels.scan}</Box>
-        </Box>
-      </IconButton>
-    </Tooltip>
-    {!failed && (active || (job?.status === 'completed' && scanProgress)) && <Typography component="span" title={estimateLabel}
+    {!failed && active && <Typography component="span" title={estimateLabel}
       color="text.secondary"
       sx={{ fontSize: '0.6875rem', fontVariantNumeric: 'tabular-nums', minWidth: '4ch', px: 0.25, textAlign: 'center', whiteSpace: 'nowrap' }}>
       {percentText}{' · '}<bdi dir="ltr">{timeText}</bdi>
@@ -260,17 +265,11 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
       </Box>
       <Button size="small" color="inherit" sx={{ minWidth: 0, px: 0.5, textTransform: 'none' }} disabled={job?.status !== 'running' || cancelling}
         onClick={() => { if (job) void model.change({ id: job.id }); }}>{t('cancel')}</Button>
-    </> : <Box component="form" sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}
-      onSubmit={(event) => { event.preventDefault(); if (validPage) void model.change({ startPage }); }}>
-      <TextField size="small" type="number" value={pageInput} onChange={(event) => setPageInput(event.target.value)}
-        inputProps={{ min: 1, max: pageCount, step: 1, inputMode: 'numeric', 'aria-label': t(scanKeys.startPage),
-          style: { textAlign: 'center', width: 36, padding: '3px 4px', fontSize: '0.8rem' } }}
-        sx={{ '& input': { MozAppearance: 'textfield', '&::-webkit-inner-spin-button, &::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 } } }} />
-      <Button type="submit" size="small" color="inherit" sx={{ minWidth: 0, px: 0.5, textTransform: 'none' }} disabled={!validPage}>{t(scanKeys.start)}</Button>
-    </Box>}
+    </> : startPage !== null && <ToolbarButton icon={<DocumentScannerOutlinedIcon />} caption={toolbarLabels.scan}
+      label={t(scanKeys.start)} data-testid="viewer-scan-start" onClick={() => void model.change({ startPage })} />}
     {dialogOpen && <ScanPagesDialog pageCount={pageCount} pages={pages} pagesFailed={pagesFailed} pagesNotice={pagesNotice}
       onRefresh={model.refreshStatus} job={model.getPageStatus().job} jobFailed={error}
-      notice={notice ?? (active ? progressLabel : null)} failure={currentJob?.failure} onClose={() => setDialogOpen(false)}
+      notice={notice ?? (active ? progressLabel : null)} failure={currentJob?.failure} onClose={panel.close}
       onSelectPage={selectScanPage} />}
     {activeDialogOpen && <ActiveScanPagesDialog id={activeDialogId} pages={activePages} modelPages={currentJob?.modelPages}
       onRefresh={model.refresh} failed={error} notice={notice ?? (active ? progressLabel : null)} onClose={() => setActiveDialogOpen(false)} />}

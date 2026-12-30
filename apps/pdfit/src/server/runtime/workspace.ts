@@ -19,7 +19,6 @@ import { createBot2Media } from '../services/bot2Media.js';
 import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
 import { createMcpRouter } from '../routes/mcp.js';
 import { createMcpSettings } from '../services/mcpSettings.js';
-import { createGestureRouter } from '../routes/gestures.js';
 import { createSettingsRouter } from '../routes/settings.js';
 import { fetchAiModel } from '../services/aiModelFetch.js';
 import { PostgresSettingsStore } from '../services/settingsStore.js';
@@ -263,7 +262,6 @@ export async function createAccountWorkspace(
     router.use(BOOK_SHARING_PATH, createBookShareRouter(scope, assembly.filesystem, sharing.store, sharing.root, copies));
   }
   for (const mount of assembly.routers) router.use(mount.path, mount.router);
-  router.use(createGestureRouter(pool));
   router.use('/api/settings/mcp', createMcpRouter(mcp));
   router.use('/api/settings', createSettingsRouter(
     settings, embedding, modelRequest,

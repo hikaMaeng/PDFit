@@ -815,12 +815,6 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       const result=await send(`/api/settings/mcp/${encode(a.id)}`,'PATCH',{revision:a.revision,enabled:a.enabled,selected:a.selected});return {...result,data:safeMcp(result.data)};
     }
     case 'settings.mcp_delete': return send(`/api/settings/mcp/${encode(a.id)}`,'DELETE',{revision:a.revision});
-    case 'settings.gestures': return get('/api/settings/gestures');
-    case 'settings.gestures_save': {
-      const result=await send('/api/settings/gestures','PUT',{rules:a.rules});
-      await host.execute('host.gesture_refresh',{}).catch(()=>undefined);
-      return result;
-    }
     case 'study.comic_sections': return get('/api/study-comics/published' + bookQuery());
     case 'study.comic_status': return get('/api/study-comics' + comicQuery());
     case 'study.comic_generate': {

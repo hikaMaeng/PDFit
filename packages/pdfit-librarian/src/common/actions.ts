@@ -43,8 +43,6 @@ const modelCandidate = { anyOf: [
   object({ role: choices('embedding'), id, name: nonempty(300), dimensions: integer(1, 1_000_000), indexDimensions: integer(1, 1_000_000), embeddingConcurrency: integer(1, 1000), maxInputTokens: integer(1, 10_000_000), matryoshka: boolean, revision: string(1000), documentPrefix: string(10000), queryPrefix: string(10000) }, ['role','name','dimensions','indexDimensions','embeddingConcurrency','maxInputTokens','matryoshka','revision','documentPrefix','queryPrefix']),
   object({ role: mediaRole, id, name: nonempty(300), voice: string(300), temperature: number(0, 2), quality: choices('auto','low','medium','high'), useForEdits: boolean, durationSeconds: integer(1, 100_000) }, ['role','name']),
 ] };
-const gestureCondition = object({ target: choices('leftFingers','rightFingers','leftHand','rightHand','head','mouth','leftEye','rightEye','handPose'), action: choices('extend','fold','showPalm','showBack','nod','shake','tiltLeft','tiltRight','mouthOpen','mouthClosed','smile','pucker','blink','lookLeft','lookRight','lookUp','lookDown','Pointing_Up','Victory','Closed_Fist','Open_Palm','Thumb_Up','Thumb_Down','ILoveYou'), finger: choices('thumb','index','middle','ring','pinky') }, ['target','action']);
-const gestureRule = object({ id, name: string(512), conditions: array(gestureCondition,128), command: choices('none','nextPage','previousPage','firstPage','lastPage','zoomIn','zoomOut','fitWidth','fitHeight'), trigger: choices('once','repeat'), intervalMs: integer(1,1000000), mix: boolean }, ['id','name','conditions','command','trigger','mix']);
 const driveBook = { mountId: id, fileId: id };
 
 export const actionCatalog: ActionSpec[] = [
@@ -171,9 +169,7 @@ export const actionCatalog: ActionSpec[] = [
   action('settings.mcp_edit', 'MCP 서버 편집', 'Edit the name of an existing MCP service. URL changes for token-bearing services require native credential management.', 'change', { id,revision:id,name:nonempty(100),url:nonempty(2048) }, ['id','revision','name']),
   action('settings.mcp_select', 'MCP 사용 도구 설정', 'Set local MCP enablement and selected tool names using current service revision.', 'change', { id,revision:id,enabled:boolean,selected:array(nonempty(300),1000) }, ['id','revision','enabled','selected']),
   action('settings.mcp_delete', 'MCP 서버 삭제', 'Delete the identified MCP service with its acknowledged revision.', 'change', { id,revision:id }, ['id','revision']),
-  action('settings.gestures', '제스처 규칙 조회', 'Read saved gesture control rules from account preferences.', 'read'),
-  action('settings.gestures_save', '제스처 규칙 저장', 'Save the supplied validated gesture control bindings.', 'change', { rules:array(gestureRule,256) }, ['rules']),
-  action('settings.media', '카메라·마이크 설정', 'List, select or verify the real browser camera or microphone input while using its browser permission controls.', 'viewer', { kind:choices('camera','microphone'),operation:choices('list','select','verify'),deviceId:string(1000) }, ['kind','operation']),
+  action('settings.media', '마이크 설정', 'List, select or verify the real browser microphone input while using its browser permission controls.', 'viewer', { kind:choices('microphone'),operation:choices('list','select','verify'),deviceId:string(1000) }, ['kind','operation']),
   action('settings.account_open', '계정 보안 설정 열기', 'Open the native account settings interface for password changes, sign-out or account deletion. Passwords are entered directly there.', 'viewer', {}, []),
   action('study.jobs', '학습 작업 조회', 'Read local and remote study-comic jobs, filtered by IDs or active state.', 'read', { ids: array(id, 100), active: boolean }),
   action('study.cancel_job', '학습 작업 취소', 'Cancel a specified study job.', 'change', { id }, ['id']),

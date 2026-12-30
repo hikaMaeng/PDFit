@@ -41,7 +41,6 @@
 * `GET /api/bookmarks/ids` returns the IDs visible in the library. The sidebar uses them to count clips and reconcile changes during the request. Only the clip list requests comments and OCR text.
 * `POST /api/bookmarks/:id/ocr` — read a clip's text again; clips are read automatically after they are saved (contract in `packages/pdfit/docs/api.md`, "OCR")
 * `/api/settings/ai-servers` — AI server CRUD. `ocrConcurrency` is an optional positive PostgreSQL integer on create or update. List responses include the configured value. Existing entries and creates that omit it use 1.
-* `GET /api/settings/gestures` returns the current account’s `{ rules }`. A null value means no saved rules. `PUT` saves the full list, including an empty list. With `If-None-Match: *` the server returns 412 if another device has already saved rules.
 * `POST /api/settings/translations` translates texts explicitly submitted to the endpoint. It uses the default LLM and the deadline of its AI server.
 
 AI server records accept `botContextTokens` on create and update. An integer from 16,384 to 2,097,152 sets the model context window for that record. `null` leaves it unset.

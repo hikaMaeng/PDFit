@@ -6,7 +6,6 @@ import { pdfitAppearancePreferenceModel } from './model/appearancePreference.js'
 import { PDFIT_LANGUAGES, pdfitLanguagePreferenceModel, type PdfitLanguage } from './model/languagePreference.js';
 import { libraryViewPreference } from './model/libraryViewPreference.js';
 import { mediaInputSettings } from './model/media-inputs/settings.js';
-import { gestureBindings } from './model/media-inputs/gestureBindings.js';
 import { freeDriveViewerHref, driveIdPattern, uuidPattern } from '../common/protocol/free-drive/index.js';
 import { accountScopedResourceUrl } from './model/browserAccount.js';
 
@@ -81,11 +80,7 @@ export async function runAssistantPreferenceAction(action: string, args: Record<
     if (args.view === 'list' || args.view === 'covers') libraryViewPreference.select(args.view);
     return { theme: pdfitAppearancePreferenceModel.mode, language: pdfitLanguagePreferenceModel.language, view: libraryViewPreference.view };
   }
-  if (action === 'host.gesture_refresh') {
-    await gestureBindings.connectAccount();
-    return { loaded: !gestureBindings.saveFailed, rules: gestureBindings.rules };
-  }
-  if (action === 'settings.media' && (args.kind === 'camera' || args.kind === 'microphone')) {
+  if (action === 'settings.media' && args.kind === 'microphone') {
     const model = mediaInputSettings[args.kind];
     if (model.status === 'checking') throw new Error('The device is already being verified.');
     if (args.operation === 'list') await model.refresh();
