@@ -7,7 +7,7 @@ import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { toolbarLabels } from './resource.js';
 
 export function usePhoneViewer() {
-  const compact = useMediaQuery('(max-width: 719.95px), (max-width: 959.95px) and (max-height: 499.95px)');
+  const compact = useMediaQuery('(max-width: 479.95px), (max-width: 959.95px) and (max-height: 479.95px)');
   const ipad = typeof navigator !== 'undefined' && (/iPad/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   return compact && !ipad;
@@ -60,7 +60,7 @@ export default function ViewerDocumentHeader({ folder, filename, onBack, progres
         borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, md: 2 },
         ...(phone ? { width: 'min(360px, calc(100vw - 16px))', maxHeight: 'calc(100dvh - 72px)',
           overflowY: 'auto', boxSizing: 'border-box', borderRadius: 1, boxShadow: 4, py: 1 }
-          : { gridTemplateColumns: 'minmax(min(23%, 220px), 1fr) minmax(0, max-content)', columnGap: 1 }),
+          : { gridTemplateColumns: 'minmax(min(30%, 180px), 1fr) minmax(0, max-content)', columnGap: 1 }),
       }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, md: 1.5 }, minWidth: 0,
           overflow: 'hidden', height: phone ? 40 : 24,

@@ -255,14 +255,14 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
   const estimateLabel = t(scanKeys.estimate, { percent: percentText, time: timeText });
   const selectScanPage = useCallback((page: number) => { panel.close(); onNavigateToPage(page); }, [onNavigateToPage, panel]);
 
-  return <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 0.25 }}>
+  return <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, gap: 0.25 }}>
     {!failed && active && <Typography component="span" title={estimateLabel}
       color="text.secondary"
       sx={{ fontSize: '0.6875rem', fontVariantNumeric: 'tabular-nums', minWidth: '4ch', px: 0.25, textAlign: 'center', whiteSpace: 'nowrap' }}>
       {percentText}{' · '}<bdi dir="ltr">{timeText}</bdi>
     </Typography>}
     {active ? <>
-      <Box sx={{ width: 82, flexShrink: 0 }}>
+      <Box sx={{ width: 82, minWidth: 0 }}>
         <Tooltip title={progressLabel} arrow describeChild>
           <ButtonBase aria-haspopup="dialog" aria-expanded={activeDialogOpen} aria-controls={activeDialogOpen ? activeDialogId : undefined}
             onClick={() => { setActiveDialogOpen(true); void model.refresh(); }} sx={{
