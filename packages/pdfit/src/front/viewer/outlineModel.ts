@@ -1,5 +1,5 @@
 import { Emitter } from '../model/page-translation/Emitter.js';
-import { BOOK_OUTLINE_MAX_ENTRIES, parseBookOutlineEntries, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
+import { BOOK_OUTLINE_MAX_DEPTH, BOOK_OUTLINE_MAX_ENTRIES, parseBookOutlineEntries, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import { hasOutlineDestination, loadOutlineWithStorage, storedOutline, tryReadPdfOutline, type OutlineReader, type PdfOutlineStorage, type ViewerOutlineResult } from './storedOutline.js';
 import type { OutlinePreview, OutlineReadObserver, OutlineStage, OutlineStageUpdate } from '../../common/outlines/outlineProgress.js';
 import { MAX_OUTLINE_TEXT_LENGTH, outlineTextEntries, parseOutlineText, type OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
@@ -18,7 +18,7 @@ export class OutlineProgress extends Emitter {
   }
 }
 
-type DraftRow = { id: number; entry?: BookOutlineEntry };
+type DraftRow = { id: number; depth: number; entry?: BookOutlineEntry };
 
 // See docs/api.md#table-of-contents-endpoints for storage and initialization semantics.
 export class OutlineModel {
@@ -284,20 +284,31 @@ export class OutlineModel {
     this.draft.length = 0;
     this.mode = 'edit';
     const entries = source?.status === 'ok' ? source.entries : [];
-    this.draft.push(...entries.map((entry) => ({ id: this.nextRow++, entry })));
-    if (!this.draft.length) this.draft.push({ id: this.nextRow++ });
+    this.draft.push(...entries.map((entry) => ({ id: this.nextRow++, depth: entry.depth, entry })));
+    if (!this.draft.length) this.draft.push({ id: this.nextRow++, depth: 0 });
     this.emit();
   };
 
-  addRow = () => {
-    if (this.pending || this.draft.length >= BOOK_OUTLINE_MAX_ENTRIES) return;
-    this.draft.push({ id: this.nextRow++ });
+  insertBelow(index: number) {
+    const row = this.draft[index];
+    if (this.pending || this.mode !== 'edit' || this.draft.length >= BOOK_OUTLINE_MAX_ENTRIES || !row) return;
+    this.draft.splice(index + 1, 0, { id: this.nextRow++, depth: row.depth });
     this.emit();
-  };
+  }
+
+  shiftDepth(index: number, step: -1 | 1) {
+    const row = this.draft[index];
+    if (this.pending || this.mode !== 'edit' || !row) return;
+    const depth = row.depth + step;
+    if (depth < 0 || depth >= BOOK_OUTLINE_MAX_DEPTH) return;
+    row.depth = depth;
+    this.emit();
+  }
 
   removeRow(index: number) {
-    if (this.pending) return;
+    if (this.pending || this.mode !== 'edit' || !this.draft[index]) return;
     this.draft.splice(index, 1);
+    if (!this.draft.length) this.draft.push({ id: this.nextRow++, depth: 0 });
     this.emit();
   }
 
@@ -389,13 +400,13 @@ export class OutlineModel {
 
   save(values: FormData, pageCount: number) {
     return this.change(async () => {
-      const rows = this.draft.map(({ id }, index) => {
+      const rows = this.draft.map(({ id, depth }, index) => {
         const page = String(values.get(`page-${id}`) ?? '').trim();
         return {
           key: String(index),
           title: String(values.get(`title-${id}`) ?? '').trim(),
           page: page === '' ? null : Number(page),
-          depth: Number(values.get(`level-${id}`)) - 1,
+          depth,
         };
       });
       const entries = parseBookOutlineEntries(rows);

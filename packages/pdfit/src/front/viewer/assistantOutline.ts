@@ -58,7 +58,6 @@ export async function runAssistantOutlineAction(model: OutlineModel, action: str
       if (!row.entry) throw new Error('The extracted outline is incomplete.');
       values.set(`title-${row.id}`, row.entry.title);
       values.set(`page-${row.id}`, row.entry.page === null ? '' : String(row.entry.page));
-      values.set(`level-${row.id}`, String(row.entry.depth + 1));
     }
     await model.save(values, pageCount);
     if (model.error || assistantOutlineState(model).mode !== 'view' || model.result?.status !== 'ok') throw new Error('The imported outline was not saved.');

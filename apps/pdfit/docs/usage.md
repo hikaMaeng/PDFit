@@ -342,17 +342,15 @@ Choose **Bot2** to chat about the current book or to ask for work in the library
 
 The contents button opens the saved outline, if present. For a fresh outline, PDFit reads the PDF bookmarks first. If the bookmarks have no usable chapter links, PDFit looks for a YES24 listing by ISBN or filename. Entries appear as soon as their titles are available. Click a linked entry to go to that page while keeping the dialog open.
 
-Select **View log** next to **Regenerate** to see the steps in a panel over the bottom of the contents list. Select **View log** again or press **Escape** to close the panel.
+For a library book, select **+** in the title bar to generate an outline from PDF text and saved OCR. If PDFit misses the contents pages, enter their PDF page range and select **Use range**. Check the links, then select **Review and save** to open the editor. The preview replaces your saved outline only when you select **Save**.
 
 In an editable outline, select **Set to current page** beside a row to assign the page shown in the viewer toolbar. This also works for **No page** entries. The reader stays on the same page, and the row updates in the open dialog after the save succeeds. If the save fails, the row keeps its previous destination and the dialog shows an error. Select the icon again to retry.
 
 If an entry has no verified destination, it shows **No page**. A later read or save failure leaves the entries already found available in the viewer. Use **Retry** if a read fails before finding any entries.
 
-For a library book, choose **Build from text** and paste a table of contents copied from the PDF, OCR, or a bookstore listing. **Extract entries** reads the chapter numbers and printed pages, then compares them with the PDF. You can stop the page check and keep the entries found so far. For a scanned PDF with a consistent page offset, enter the printed number and PDF page number for the same page to fill unlinked entries. **Review and save** opens the editor with the extracted entries. Check the titles and destinations and then select **Save**.
+Select the pencil in the title bar to edit titles and page numbers. Use the arrows beside each level to move the row left or right. **+↓** inserts a blank title directly below the row at the same level, with the current PDF page filled in. The trash icon on a row removes that entry. Select **Save** or **Cancel** in the title bar.
 
-A finished automatic read with a verified destination is saved in the database. **Regenerate** repeats the PDF and YES24 lookup and can replace an older saved numeric outline. A title-only or interrupted attempt keeps an existing usable outline. **Edit outline** lets you add or remove entries and change titles, pages, and levels. **Delete outline** asks for confirmation and keeps the outline empty on later opens.
-
-These actions change the viewer’s outline in the database. If a PDF is replaced, moved, or removed, its saved outline is discarded. Sample books support reading and regenerating the embedded outline during the session.
+The trash icon in the title bar clears the entire outline after confirmation. The outline stays empty when you reopen it. Replacing, moving or removing the PDF discards its saved outline. Sample books show a read-only outline.
 
 ## Page translation
 

@@ -1,16 +1,20 @@
 import { usePhoneViewer } from '../../hooks/usePhoneViewer.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
-import { type ReactElement, memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactElement, memo, useEffect, useId, useMemo, useSyncExternalStore } from 'react';
 import {
   Alert, AlertTitle, Box, Button, IconButton, LinearProgress,
   List, TextField, Typography, useTheme,
 } from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { BOOK_OUTLINE_MAX_DEPTH, BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../../common/protocol/outlines/index.js';
 import { ViewerPopupFrame } from '../viewer-popup/ViewerPopupFrame.js';
-import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { getOutlineModel } from '../../viewer/outlineModel.js';
+import { type PdfitI18n, usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { getOutlineModel, type OutlineModel } from '../../viewer/outlineModel.js';
 import { MAX_OUTLINE_TEXT_LENGTH } from '../../../common/outlines/bookstoreOutline.js';
 import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
@@ -44,14 +48,71 @@ const OutlineRows = memo(function OutlineRows({ render, children }: {
   return render ? children() : null;
 }, (previous, next) => !next.open || (previous.render && previous.inputs.every((value, i) => Object.is(value, next.inputs[i]))));
 
+// Keep room for titles at all 32 levels, including in a narrow popup.
+function indent(depth: number) {
+  return `min(${depth * 12}px, ${depth + 3}%)`;
+}
+
 const outlineActions = {
+  fontSize: '12px',
+  '& .MuiButton-root': { fontSize: '12px', minWidth: 0, px: 1, py: 0.25 },
   '& .outline-action': {
     display: 'inline-flex', flexShrink: 0, alignItems: 'center', justifyContent: 'center',
-    p: '5px', border: 0, borderRadius: '50%', bgcolor: 'transparent', color: 'action.active', cursor: 'pointer',
+    width: 20, height: 19, p: 0, border: 0, borderRadius: '50%', bgcolor: 'transparent', color: 'action.active', cursor: 'pointer',
+    '& svg': { fontSize: '15px' },
     '&:enabled:hover': { bgcolor: 'action.hover' },
     '&:disabled': { color: 'action.disabled', cursor: 'not-allowed' },
   },
 } as const;
+
+function focusNewTitle(input: HTMLInputElement | null) {
+  if (!input) return;
+  input.focus({ preventScroll: true });
+  const body = input.closest('[data-popup-body]');
+  if (!body) return;
+  const bounds = body.getBoundingClientRect();
+  const row = input.getBoundingClientRect();
+  if (row.bottom > bounds.bottom) body.scrollTop += row.bottom - bounds.bottom + 4;
+  else if (row.top < bounds.top) body.scrollTop -= bounds.top - row.top + 4;
+}
+
+const OutlineEditRow = memo(function OutlineEditRow({ id, entry, depth, index, model, currentPage, pageCount, full, t }: {
+  id: number;
+  entry?: BookOutlineEntry;
+  depth: number;
+  index: number;
+  model: OutlineModel;
+  currentPage: number;
+  pageCount: number;
+  full: boolean;
+  t: PdfitI18n['t'];
+}) {
+  const outdent = t(RSC.VIEWER_OUTLINE_OUTDENT_BUTTON);
+  const indentMore = t(RSC.VIEWER_OUTLINE_INDENT_BUTTON);
+  const insert = t(RSC.VIEWER_OUTLINE_INSERT_BELOW_BUTTON);
+  const remove = t(RSC.VIEWER_OUTLINE_REMOVE_ENTRY_BUTTON, { number: index + 1 });
+  return <div className="outline-row" data-testid="pdf-outline-edit-row"
+    style={{ paddingInlineStart: indent(depth) }}>
+    <input name={`title-${id}`} aria-label={t(RSC.VIEWER_OUTLINE_ENTRY_TITLE_LABEL)} required
+      defaultValue={entry?.title ?? ''} ref={entry ? undefined : focusNewTitle} maxLength={BOOK_OUTLINE_MAX_TITLE_LENGTH} style={{ flex: 1 }} />
+    <input name={`page-${id}`} aria-label={t(RSC.VIEWER_OUTLINE_ENTRY_PAGE_LABEL)} type="number"
+      defaultValue={entry ? (entry.page ?? '') : currentPage} min={1} max={pageCount} step={1} />
+    <button className="outline-action" type="button" aria-label={outdent} title={outdent}
+      disabled={depth === 0} onClick={() => model.shiftDepth(index, -1)}><ChevronLeftIcon /></button>
+    <span className="outline-level" title={t(RSC.VIEWER_OUTLINE_ENTRY_LEVEL_LABEL)}>{depth + 1}</span>
+    <button className="outline-action" type="button" aria-label={indentMore} title={indentMore}
+      disabled={depth >= BOOK_OUTLINE_MAX_DEPTH - 1} onClick={() => model.shiftDepth(index, 1)}><ChevronRightIcon /></button>
+    <button className="outline-action" type="button" aria-label={insert} title={insert}
+      disabled={full} onClick={() => model.insertBelow(index)}>
+      <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true" fill="none"
+        stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M2 7h8M6 3v8M14 5v12m-4-4 4 4 4-4" />
+      </svg>
+    </button>
+    <button className="outline-action" type="button" aria-label={remove} title={remove}
+      onClick={() => model.removeRow(index)}><DeleteOutlineIcon /></button>
+  </div>;
+});
 
 const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, readOutline, storage, pageCount, currentPage, onSelectPage, onClose }: Props) {
   const phone = usePhoneViewer();
@@ -60,11 +121,9 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const editorId = useId();
   const importId = useId();
   const logId = useId();
-  const logButtonRef = useRef<HTMLButtonElement>(null);
-  const [logOpen, setLogOpen] = useState(false);
   const model = getOutlineModel(readOutline, storage);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { visibleOutline: result, canSave, draft, error, mode, pending, retained, hasProgress } = model;
+  const { visibleOutline: result, canSave, draft, error, mode, pending } = model;
   const chapterStarts = useMemo(() => {
     if (result?.status !== 'ok' || (mode !== 'view' && mode !== 'review')) return [];
     return result.entries.filter((entry): entry is BookOutlineEntry & { page: number } => entry.page !== null)
@@ -74,14 +133,6 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const automatic = mode === 'auto' || (mode === 'review' && !!model.autoRange);
   const autoErrors = { missing: RSC.VIEWER_OUTLINE_MISSING_ALERT, range: RSC.VIEWER_OUTLINE_RANGE_ALERT, read: 'tocFailedError' } as const;
   const busy = pending !== null || (mode === 'view' && model.needsLoad);
-  const logAvailable = hasProgress;
-  const logVisible = logOpen && logAvailable && (mode === 'view' || mode === 'review');
-  const logButton = <Button type="button" ref={logButtonRef} disabled={!logAvailable}
-    aria-expanded={logVisible} aria-controls={logVisible ? logId : undefined}
-    onClick={() => setLogOpen((previous) => !previous)}
-    sx={{ '&[aria-expanded="true"]': { bgcolor: 'action.selected' } }}>
-    {t(RSC.VIEWER_OUTLINE_SHOW_LOG_BUTTON)}
-  </Button>;
   const setPageLabel = mode === 'view' && canSave && currentPage >= 1 && currentPage <= pageCount
     ? t(RSC.VIEWER_OUTLINE_SET_CURRENT_PAGE_BUTTON, { page: currentPage })
     : null;
@@ -91,7 +142,6 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     invalidRaw: RSC.VIEWER_OUTLINE_INVALID_RAW_ALERT, invalidOffset: RSC.VIEWER_OUTLINE_INVALID_OFFSET_ALERT,
   } as const;
 
-  useEffect(() => { setLogOpen(false); }, [open, model]);
   useEffect(() => storage?.subscribeChanges?.(model.invalidate), [storage, model]);
   useEffect(() => {
     if (open || !pageCount || !storage || !model.needsLoad || pending || mode !== 'view') return;
@@ -128,21 +178,33 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   return <ViewerPopupFrame key={bookKey} kind="outline" bookKey={bookKey} id={id} testId="pdf-outline-dialog"
     position="absolute" sx={outlineActions} title={t('tableOfContents')} moveLabel={t(RSC.VIEWER_OUTLINE_MOVE_LABEL)}
     defaultRect={defaultOutlineRect} minWidth={300} minHeight={260} open={open} focusKey={model}
-    actions={<ViewerPopupRefreshButton onRefresh={model.load} busy={busy} disabled={mode !== 'view'} />}
+    headerSx={{ py: 0.25, gap: 0.5, '& h2': { fontSize: '12px' },
+      '& .MuiIconButton-root': { p: '4px' }, '& .MuiSvgIcon-root': { fontSize: '16px' } }}
+    actions={<Box key={mode} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 0.25 }}>
+      {mode === 'view' ? <>
+        <ViewerPopupRefreshButton onRefresh={model.load} busy={busy} />
+        <IconButton size="small" title={t(RSC.VIEWER_OUTLINE_AUTO_BUTTON)} aria-label={t(RSC.VIEWER_OUTLINE_AUTO_BUTTON)}
+          disabled={busy || !canSave || !pageCount} onClick={() => void model.buildFromPages(pageCount)}><AddIcon /></IconButton>
+        <IconButton size="small" title={t(RSC.VIEWER_OUTLINE_EDIT_BUTTON)} aria-label={t(RSC.VIEWER_OUTLINE_EDIT_BUTTON)}
+          disabled={busy || !canSave} onClick={model.edit}><EditOutlinedIcon /></IconButton>
+        <IconButton size="small" title={t(RSC.VIEWER_OUTLINE_DELETE_BUTTON)} aria-label={t(RSC.VIEWER_OUTLINE_DELETE_BUTTON)}
+          disabled={busy || !canSave || result?.status !== 'ok'} onClick={model.confirmDelete}><DeleteOutlineIcon /></IconButton>
+      </> : mode === 'review' && busy ? (
+        <Button onClick={model.finishImportMatching}>{t(RSC.VIEWER_OUTLINE_STOP_MATCH_BUTTON)}</Button>
+      ) : <>
+        <Button onClick={model.cancel} disabled={changing}>{t('cancel')}</Button>
+        {mode === 'auto' && !busy && <Button onClick={() => void model.buildFromPages(pageCount)} disabled={model.needsLoad}>{t('tocRetry')}</Button>}
+        {mode === 'import' && <Button variant="contained" type="submit" form={importId} disabled={!model.rawText.trim()}>{t(RSC.VIEWER_OUTLINE_EXTRACT_BUTTON)}</Button>}
+        {mode === 'review' && <Button variant="contained" disabled={model.needsLoad} onClick={model.edit}>{t(RSC.VIEWER_OUTLINE_REVIEW_BUTTON)}</Button>}
+        {mode === 'edit' && <Button variant="contained" type="submit" form={editorId} disabled={changing || error === 'conflict'}>{t('save')}</Button>}
+        {mode === 'delete' && <Button variant="contained" color="error" onClick={model.remove} disabled={changing || error === 'conflict'}>{t(RSC.VIEWER_OUTLINE_DELETE_BUTTON)}</Button>}
+      </>}
+    </Box>}
     closeDisabled={changing} onClose={close}
-    onEscape={() => {
-      if (logVisible) {
-        setLogOpen(false);
-        logButtonRef.current?.focus({ preventScroll: true });
-      } else {
-        close();
-      }
-    }}
   >
     {changing && <LinearProgress aria-label={t('tableOfContents')} />}
     {error && <DismissibleAlert severity="error" sx={{ m: 2 }}>{t(messages[error])}</DismissibleAlert>}
-    <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
-      <Box data-popup-body="" sx={{ height: '100%', overflow: 'auto' }}>
+    <Box data-popup-body="" sx={{ flex: 1, minHeight: 0, overflow: 'auto', overflowAnchor: mode === 'edit' ? 'none' : 'auto' }}>
       {automatic && (pending ? (
         <Box sx={{ p: 2, '& > section': { position: 'static', boxShadow: 'none', border: 0, bgcolor: 'transparent' } }}>
           <LinearProgress aria-label={t(RSC.VIEWER_OUTLINE_AUTO_BUTTON)} />
@@ -185,34 +247,26 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       ) : mode === 'delete' ? (
         <DismissibleAlert severity="warning" sx={{ m: 2 }}>{t(RSC.VIEWER_OUTLINE_DELETE_MESSAGE)}</DismissibleAlert>
       ) : mode === 'edit' ? (
-        <Box component="form" id={editorId} sx={{ p: 2 }} onSubmit={(event) => {
+        <Box component="form" id={editorId} sx={{ px: 1, py: 0.5 }} onSubmit={(event) => {
           event.preventDefault();
           void model.save(new FormData(event.currentTarget), pageCount);
         }}>
-          <Box component="fieldset" disabled={changing} sx={{ m: 0, p: 0, border: 0, minWidth: 0 }}>
-            {draft.map(({ id, entry }, index) => {
-              return <Box key={id} data-testid="pdf-outline-edit-row" sx={{
-                display: 'grid', gridTemplateColumns: { xs: '1fr 1fr auto', sm: 'minmax(0, 1fr) 6rem 5rem auto' },
-                alignItems: 'center', gap: 1, mb: 2, contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 84px',
-              }}>
-                <TextField name={`title-${id}`} label={t(RSC.VIEWER_OUTLINE_ENTRY_TITLE_LABEL)} size="small" required
-                  defaultValue={entry?.title ?? ''} inputProps={{ maxLength: BOOK_OUTLINE_MAX_TITLE_LENGTH }}
-                  InputLabelProps={{ shrink: true }}
-                  sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' } }} />
-                <TextField name={`page-${id}`} label={t(RSC.VIEWER_OUTLINE_ENTRY_PAGE_LABEL)} type="number" size="small"
-                  defaultValue={entry ? (entry.page ?? '') : currentPage} inputProps={{ min: 1, max: pageCount, step: 1 }}
-                  InputLabelProps={{ shrink: true }} />
-                <TextField name={`level-${id}`} label={t(RSC.VIEWER_OUTLINE_ENTRY_LEVEL_LABEL)} type="number" size="small" required
-                  defaultValue={(entry?.depth ?? 0) + 1} inputProps={{ min: 1, max: BOOK_OUTLINE_MAX_DEPTH, step: 1 }}
-                  InputLabelProps={{ shrink: true }} />
-                <Box sx={{ display: 'flex', alignItems: 'center' }}>
-                  <IconButton type="button" aria-label={t(RSC.VIEWER_OUTLINE_REMOVE_ENTRY_BUTTON, { number: index + 1 })} onClick={() => model.removeRow(index)}>
-                    <DeleteOutlineIcon fontSize="small" />
-                  </IconButton>
-                </Box>
-              </Box>;
-            })}
-            <Button type="button" disabled={changing || draft.length >= BOOK_OUTLINE_MAX_ENTRIES} onClick={model.addRow}>{t(RSC.VIEWER_OUTLINE_ADD_ENTRY_BUTTON)}</Button>
+          <Box component="fieldset" disabled={changing} sx={{
+            m: 0, p: 0, border: 0, minWidth: 0,
+            '& .outline-row': { display: 'flex', alignItems: 'center', gap: '2px',
+              contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 19px' },
+            '& input': { boxSizing: 'border-box', height: '15px', minWidth: 0, px: '3px', py: 0,
+              fontFamily: 'inherit', fontSize: '12px', lineHeight: '13px', color: 'text.primary',
+              bgcolor: 'transparent', border: 1, borderColor: 'divider', borderRadius: '3px',
+              '&:focus': { borderColor: 'primary.main', outline: 'none' } },
+            '& input[type=number]': { width: '48px', textAlign: 'end', appearance: 'textfield',
+              '&::-webkit-inner-spin-button, &::-webkit-outer-spin-button': { appearance: 'none', m: 0 } },
+            '& .outline-level': { width: '16px', textAlign: 'center', fontVariantNumeric: 'tabular-nums', color: 'text.secondary' },
+          }}>
+            {draft.map(({ id, entry, depth }, index) => (
+              <OutlineEditRow key={id} id={id} index={index} entry={entry} depth={depth} model={model}
+                currentPage={currentPage} pageCount={pageCount} full={draft.length >= BOOK_OUTLINE_MAX_ENTRIES} t={t} />
+            ))}
           </Box>
         </Box>
       ) : result.status === 'deleted' ? (
@@ -254,20 +308,20 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
         )}
         <OutlineRows open={open} render={open || result.entries.length <= 150} inputs={[theme, result, currentKey, setPageLabel, changing, busy, language, t,
           onSelectPage, model, currentPage, pageCount]}>{() => <List dense aria-label={t('tableOfContents')} data-testid="pdf-outline-list" data-source={result.source ?? ''} sx={{
-            py: 0.5,
-            '& > li': { display: 'flex', alignItems: 'center', paddingInlineEnd: setPageLabel ? 1 : 0,
-              contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 34px' },
+            py: '3px',
+            '& > li': { display: 'flex', alignItems: 'center', paddingInlineEnd: '6px', paddingInlineStart: '8px',
+              contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 20px' },
             '& .outline-entry': {
               display: 'flex', alignItems: 'center', flex: 1, minWidth: 0, border: 0, color: 'inherit',
-              bgcolor: 'transparent', cursor: 'pointer', textAlign: 'start', typography: 'body2',
-              paddingInlineEnd: setPageLabel ? 0.5 : 2, py: 1,
+              bgcolor: 'transparent', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit', fontSize: '12px', lineHeight: '16px',
+              paddingInlineEnd: '4px', py: '2px',
               '&:enabled:hover': { bgcolor: 'action.hover' },
               '&[aria-current]': { bgcolor: 'action.selected' },
               '&:disabled': { cursor: 'default' },
               '&:disabled:not([data-page=""])': { opacity: 0.38 },
               '& > span:first-child': { flex: 1, overflowWrap: 'anywhere' },
               '&[data-depth="0"] > span:first-child': { fontWeight: 600 },
-              '& > span:last-child': { typography: 'caption', color: 'text.secondary', marginInlineStart: 2,
+              '& > span:last-child': { color: 'text.secondary', marginInlineStart: '8px',
                 flexShrink: 0, fontVariantNumeric: 'tabular-nums' },
             },
           }}>
@@ -278,54 +332,20 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
                 data-page={page ?? ''} data-depth={entry.depth} disabled={page === null || changing}
                 aria-current={entry.key === currentKey ? 'location' : undefined}
                 onClick={() => { if (page !== null) { onSelectPage(page); if (phone) close(); } }}
-                style={{ paddingInlineStart: theme.spacing(2 + Math.min(entry.depth, 8) * 2) }}>
+                style={{ paddingInlineStart: indent(entry.depth) }}>
                 <span>{entry.title || '—'}</span>
                 <span>{page ?? t('tocNoPage')}</span>
               </button>
               {setPageLabel && (
                 <button className="outline-action" type="button" aria-label={setPageLabel} title={setPageLabel} disabled={busy}
                   onClick={() => void model.setEntryPage(entry.key, currentPage, pageCount)}>
-                  <SaveOutlinedIcon style={{ fontSize: 16 }} />
+                  <SaveOutlinedIcon />
                 </button>
               )}
             </li>;
           })}
         </List>}</OutlineRows></>
       )}
-      </Box>
-      {logVisible && <PdfOutlineProgress id={logId} progress={model.progress} linked={chapterStarts.length}
-        total={result?.status === 'ok' ? result.entries.length : 0} retained={retained} />}
-    </Box>
-    {/* Remount the controls so switching modes cannot submit the newly opened form. */}
-    <Box component="footer" key={mode} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5, py: 0.75, paddingInlineStart: 1, paddingInlineEnd: 3, borderTop: 1, borderColor: 'divider' }}>
-      {mode === 'view' ? <>
-        {logButton}
-        {!busy && canSave && <Button disabled={!pageCount} onClick={() => void model.buildFromPages(pageCount)}>{t(RSC.VIEWER_OUTLINE_AUTO_BUTTON)}</Button>}
-        {!busy && result && <Button onClick={model.regenerate}>{t(RSC.VIEWER_OUTLINE_REGENERATE_BUTTON)}</Button>}
-        {!busy && canSave && <Button onClick={model.openImport}>{t(RSC.VIEWER_OUTLINE_IMPORT_BUTTON)}</Button>}
-        {!busy && canSave && <Button onClick={model.edit}>{t(RSC.VIEWER_OUTLINE_EDIT_BUTTON)}</Button>}
-        {!busy && canSave && result?.status === 'ok' && <Button color="error" onClick={model.confirmDelete}>{t(RSC.VIEWER_OUTLINE_DELETE_BUTTON)}</Button>}
-      </> : mode === 'auto' ? <>
-        <Button onClick={model.cancel}>{t('cancel')}</Button>
-        {!busy && <Button onClick={() => void model.buildFromPages(pageCount)} disabled={model.needsLoad}>{t('tocRetry')}</Button>}
-      </> : mode === 'import' ? <>
-        <Button onClick={model.cancel}>{t('cancel')}</Button>
-        <Button variant="contained" type="submit" form={importId} disabled={!model.rawText.trim()}>{t(RSC.VIEWER_OUTLINE_EXTRACT_BUTTON)}</Button>
-      </> : mode === 'review' ? <>
-        {logButton}
-        {busy ? (
-          <Button onClick={model.finishImportMatching}>{t(RSC.VIEWER_OUTLINE_STOP_MATCH_BUTTON)}</Button>
-        ) : <>
-          <Button onClick={model.cancel}>{t('cancel')}</Button>
-          {!automatic && <Button onClick={model.openImport}>{t(RSC.VIEWER_OUTLINE_RAW_LABEL)}</Button>}
-          <Button variant="contained" disabled={model.needsLoad} onClick={model.edit}>{t(RSC.VIEWER_OUTLINE_REVIEW_BUTTON)}</Button>
-        </>}
-      </> : <Box key={mode} sx={{ display: 'flex', gap: 0.5, marginInlineStart: 'auto' }}>
-        <Button onClick={model.cancel} disabled={changing}>{t('cancel')}</Button>
-        {mode === 'edit'
-          ? <Button variant="contained" type="submit" form={editorId} disabled={changing || error === 'conflict' || !draft.length}>{t('save')}</Button>
-          : <Button variant="contained" color="error" onClick={model.remove} disabled={changing || error === 'conflict'}>{t(RSC.VIEWER_OUTLINE_DELETE_BUTTON)}</Button>}
-      </Box>}
     </Box>
   </ViewerPopupFrame>;
 });
