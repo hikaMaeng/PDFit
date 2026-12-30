@@ -678,7 +678,7 @@ export default function PdfViewer({
     const updateFit = () => {
       const spread = pageLayout === 'double';
       const width = container.clientWidth - PAGE_HORIZONTAL_PADDING * 2 - (spread ? 16 : 0);
-      const height = container.clientHeight - 48;
+      const height = container.clientHeight;
       if (width <= 0 || height <= 0) return;
 
       const widthZoom = fitZoomForCssExtent(width, viewport.width * (spread ? 2 : 1));
@@ -975,7 +975,7 @@ export default function PdfViewer({
           overflowX: continuousScroll && fitMode === 'height' ? 'scroll' : undefined,
           display: continuousScroll ? 'block' : 'flex', alignItems: 'center', justifyContent: 'center',
           bgcolor: (theme) => theme.palette.mode === 'light' ? '#e8decd' : '#3a3a3a',
-          py: 3, px: `${PAGE_HORIZONTAL_PADDING}px`, boxSizing: 'border-box',
+          px: `${PAGE_HORIZONTAL_PADDING}px`, boxSizing: 'border-box',
         }}>
           {pageLayout === 'single' ? pages.map((page, idx) => {
             const pn = idx + 1;
@@ -983,7 +983,7 @@ export default function PdfViewer({
               <Box key={idx} sx={{ display: continuousScroll || pn === currentPage ? 'block' : 'none' }} ref={(el) => { pageRefs.current[idx] = el as HTMLDivElement | null; }} data-legacy-page-shell="true" data-page-index={idx}>
                 {page ? (
                   <PdfPage
-                    page={page} scale={scale} pageNumber={pn} inverted={inverted} eager={pn === currentPage} onRenderError={handlePageRenderError}
+                    page={page} scale={scale} pageNumber={pn} noMargin={!continuousScroll} inverted={inverted} eager={pn === currentPage} onRenderError={handlePageRenderError}
                     bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === idx)} clipTools={clips.tools} interactive={clipArmed}
                   />
                 ) : (
@@ -991,7 +991,7 @@ export default function PdfViewer({
                   <Box
                     sx={{
                       width: phW, height: phH,
-                      mx: 'auto', mb: 2,
+                      mx: 'auto', mb: continuousScroll ? 2 : 0,
                       bgcolor: '#fff',
                       boxShadow: (theme) => theme.palette.mode === 'light' ? '0 3px 16px rgba(32,78,121,.18)' : '0 4px 20px rgba(0,0,0,.6)',
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -1027,7 +1027,7 @@ export default function PdfViewer({
       {!continuousScroll && pageLayout === 'double' && (
         <Box
           ref={containerRef} data-testid="pdf-scroll-area"
-          sx={{ height: '100%', width: '100%', overflow: 'hidden', bgcolor: (theme) => theme.palette.mode === 'light' ? '#e8decd' : '#3a3a3a', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2, py: 3, px: `${PAGE_HORIZONTAL_PADDING}px`, boxSizing: 'border-box' }}
+          sx={{ height: '100%', width: '100%', overflow: 'hidden', bgcolor: (theme) => theme.palette.mode === 'light' ? '#e8decd' : '#3a3a3a', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2, px: `${PAGE_HORIZONTAL_PADDING}px`, boxSizing: 'border-box' }}
         >
           {/* 좌측 페이지 */}
           {pages[currentPage - 1] ? (

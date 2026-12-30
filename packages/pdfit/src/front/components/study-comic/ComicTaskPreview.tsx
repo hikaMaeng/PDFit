@@ -122,7 +122,7 @@ export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; st
   }, [url, task.stage]);
   const { paperRef, titleBarProps } = useViewerPopupOffset(true);
   return <Dialog open onClose={onClose} aria-labelledby={titleId} maxWidth={isImage ? 'md' : 'xs'} fullWidth
-    container={document.fullscreenElement ?? undefined} PaperProps={{ ref: paperRef, sx: isImage ? (theme) => ({
+    PaperProps={{ ref: paperRef, sx: isImage ? (theme) => ({
       m: { xs: 1, sm: 2 },
       width: { xs: `calc(100% - ${theme.spacing(2)})`, sm: `calc(100% - ${theme.spacing(4)})` },
       height: { xs: `calc(100dvh - ${theme.spacing(2)})`, sm: `calc(100dvh - ${theme.spacing(4)})` },
