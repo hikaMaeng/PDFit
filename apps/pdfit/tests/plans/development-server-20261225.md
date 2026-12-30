@@ -12,8 +12,8 @@
 
 ## 절차
 
-1. `node --test apps/pdfit/tests/dev-server.test.mjs`를 실행한다. `PGHOST` 기본값과 원격 판정, 유지보수 설정 거부, 스위치 값 해석, 스위치가 꺼진 스케줄러, 등록 스캔과 학습 배치의 정지, `dev.env` 해석과 실행기의 거부 조건을 본다.
-2. `npm run test:integrity`와 스케줄러·학습 배치 기존 시험을 실행해 기본 동작이 그대로인지 본다.
+1. `node --test apps/pdfit/tests/dev-server.test.mjs`를 실행한다. `PGHOST` 기본값과 원격 판정, 유지보수 설정 거부, 스위치 값 해석, 스위치가 꺼진 스케줄러, 등록 스캔 정지, `dev.env` 해석과 실행기의 거부 조건을 본다.
+2. `npm run test:integrity`와 기존 스케줄러 시험을 실행해 기본 동작이 그대로인지 본다.
 3. 임시 컨테이너에 유지보수 명령 `bootstrap`으로 소유자 계정을 만든다.
 4. `PGHOST`를 이 PC의 LAN 주소로 두고 스위치 없이 서버를 띄운다. 시작을 거부해야 한다. 유지보수 포트를 함께 주었을 때도 거부해야 한다.
 5. `PDFIT_BACKGROUND_TASKS=off`로 띄우고 `/health`, 가입, 로그인, `/api/tasks/status`, `/api/book-sharing`, 계정 삭제 응답을 기록한다.

@@ -50,7 +50,7 @@ PNG, JPEG, WebP 형식을 지원한다. 한 번에 3장까지, 파일당 3MB가 
 
 | 경로 | 맡은 일 |
 | --- | --- |
-| `src/common/actions.ts` | 서재에서 할 수 있는 액션 151개의 ID, 설명, 인수 규격 |
+| `src/common/actions.ts` | 서재에서 할 수 있는 액션 124개의 ID, 설명, 인수 규격 |
 | `src/common/protocol/librarian/` | 화면과 서버의 통신 규약, 책 쪽 링크 |
 | `src/front/` | 대화 화면, 승인 카드, 브라우저에서 액션을 실행하는 코드 |
 | `src/server/` | 에이전트 루프, 도구, 주제 조사, 대화와 작업 저장 |
@@ -62,7 +62,7 @@ PNG, JPEG, WebP 형식을 지원한다. 한 번에 3장까지, 파일당 3MB가 
 
 | 종류 | 도구 |
 | --- | --- |
-| 직접 액션 29개 | 찾기, 책과 폴더, 여러 권 변경, 태그와 태그 폴더, 저장된 쪽 읽기, Drive 목록, 학습 달력 월 보기, 기본 모델 조회. 목록은 `src/server/tools.ts`의 `direct` |
+| 직접 액션 28개 | 찾기, 책과 폴더, 여러 권 변경, 태그와 태그 폴더, 저장된 쪽 읽기, Drive 목록, 학습 달력 월 보기, 기본 모델 조회. 목록은 `src/server/tools.ts`의 `direct` |
 | 서가 | `shelf_status`, `select_books`, `book_card` |
 | 주제 조사 | `research_topic`, `book_evidence` |
 | 그 밖 | `discover_actions`, `execute_action`, `create_quiz`, `create_diagram`, `generate_image`, `speak` |
@@ -71,7 +71,7 @@ PNG, JPEG, WebP 형식을 지원한다. 한 번에 3장까지, 파일당 3MB가 
 
 ## 승인
 
-삭제, 공유, 학습 배치 시작, MCP 서버 등록처럼 되돌리기 어려운 액션과 `library.bulk_change`는 화면에 승인 카드를 띄운다. 승인 전에는 실행 시작을 서버에 알리지 않는다. 거절하면 영수증에 `declined`를 담고, 서버는 같은 액션을 그 요청에서 다시 내보내지 않는다. 대상은 `src/front/actions.ts`의 `confirmationActions`다.
+삭제, 공유, MCP 서버 등록처럼 되돌리기 어려운 액션과 `library.bulk_change`는 화면에 승인 카드를 띄운다. 승인 전에는 실행 시작을 서버에 알리지 않는다. 거절하면 영수증에 `declined`를 담고, 서버는 같은 액션을 그 요청에서 다시 내보내지 않는다. 대상은 `src/front/actions.ts`의 `confirmationActions`다.
 
 서버가 거절하는 변경은 둘 더 있다.
 

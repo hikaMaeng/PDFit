@@ -113,3 +113,30 @@ test('one scrollbar lane follows speech generation and deletion without changing
   assert.equal(stage(model.getPageStatus(), 1), 'saved');
   assert.equal(model.getControlsVersion(), 0);
 });
+
+test('AI settings resolve all shared OCR, speech, media and model validation labels', () => {
+  const keys = [
+    'settings.ocr.default.label',
+    'settings.speech.default.label',
+    'settings.media.image.default.label',
+    'settings.ocr.model.label',
+    'settings.ocr.add.button',
+    'settings.media.active.alert',
+    'settings.media.image.label',
+    'settings.media.image.edit',
+    'settings.media.video.label',
+    'settings.media.image.add.button',
+    'settings.media.imageEdit.add.button',
+    'settings.media.video.add.button',
+    'settings.media.tts.add.button',
+    'settings.embedding.invalid.alert',
+    'settings.embedding.active.alert',
+    'settings.llm.active.alert',
+    'settings.server.save.alert',
+  ];
+  for (const key of keys) {
+    for (const lang of ['en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt']) {
+      assert.ok(pdfitMessage(lang, key).trim(), lang + ' ' + key);
+    }
+  }
+});

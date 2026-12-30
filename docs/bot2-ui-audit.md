@@ -23,7 +23,7 @@
 
 ## 화면별 도구 조사
 
-기존 146개 액션을 유지하면서 등록 액션을 224개로 늘렸다. 고정 API를 쓰는 액션은 184개, 현재 UI 모델에 직접 요청하는 액션은 40개다. 다음 표는 추가한 작업과 조사 범위다. 액션의 ID, 인자 및 실행 범위는 [카탈로그](../packages/pdfit-bot2/src/common/actions.ts)와 [실행기](../packages/pdfit-bot2/src/front/actions.ts)에서 확인할 수 있다.
+12월 30일 기준으로 뷰어 봇에 등록한 액션은 188개다. 액션의 ID, 인자 및 실행 범위는 [카탈로그](../packages/pdfit-bot2/src/common/actions.ts)와 [실행기](../packages/pdfit-bot2/src/front/actions.ts)에서 확인할 수 있다.
 
 | 화면 및 UI 기능 | 연결한 기능 |
 | --- | --- |
