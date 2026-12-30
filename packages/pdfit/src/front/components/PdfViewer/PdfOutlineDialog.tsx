@@ -65,6 +65,17 @@ const outlineActions = {
   },
 } as const;
 
+function focusNewTitle(input: HTMLInputElement | null) {
+  if (!input) return;
+  input.focus({ preventScroll: true });
+  const body = input.closest('[data-popup-body]');
+  if (!body) return;
+  const bounds = body.getBoundingClientRect();
+  const row = input.getBoundingClientRect();
+  if (row.bottom > bounds.bottom) body.scrollTop += row.bottom - bounds.bottom + 4;
+  else if (row.top < bounds.top) body.scrollTop -= bounds.top - row.top + 4;
+}
+
 const OutlineEditRow = memo(function OutlineEditRow({ id, entry, depth, index, model, currentPage, pageCount, full, t }: {
   id: number;
   entry?: BookOutlineEntry;
@@ -83,7 +94,7 @@ const OutlineEditRow = memo(function OutlineEditRow({ id, entry, depth, index, m
   return <div className="outline-row" data-testid="pdf-outline-edit-row"
     style={{ paddingInlineStart: indent(depth) }}>
     <input name={`title-${id}`} aria-label={t(RSC.VIEWER_OUTLINE_ENTRY_TITLE_LABEL)} required
-      defaultValue={entry?.title ?? ''} autoFocus={!entry} maxLength={BOOK_OUTLINE_MAX_TITLE_LENGTH} style={{ flex: 1 }} />
+      defaultValue={entry?.title ?? ''} ref={entry ? undefined : focusNewTitle} maxLength={BOOK_OUTLINE_MAX_TITLE_LENGTH} style={{ flex: 1 }} />
     <input name={`page-${id}`} aria-label={t(RSC.VIEWER_OUTLINE_ENTRY_PAGE_LABEL)} type="number"
       defaultValue={entry ? (entry.page ?? '') : currentPage} min={1} max={pageCount} step={1} />
     <button className="outline-action" type="button" aria-label={outdent} title={outdent}
@@ -193,7 +204,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   >
     {changing && <LinearProgress aria-label={t('tableOfContents')} />}
     {error && <DismissibleAlert severity="error" sx={{ m: 2 }}>{t(messages[error])}</DismissibleAlert>}
-    <Box data-popup-body="" sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+    <Box data-popup-body="" sx={{ flex: 1, minHeight: 0, overflow: 'auto', overflowAnchor: mode === 'edit' ? 'none' : 'auto' }}>
       {automatic && (pending ? (
         <Box sx={{ p: 2, '& > section': { position: 'static', boxShadow: 'none', border: 0, bgcolor: 'transparent' } }}>
           <LinearProgress aria-label={t(RSC.VIEWER_OUTLINE_AUTO_BUTTON)} />
