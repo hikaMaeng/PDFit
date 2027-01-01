@@ -13,6 +13,7 @@ import ThumbDownOffAlt from '@mui/icons-material/ThumbDownOffAlt';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import TipsAndUpdatesOutlined from '@mui/icons-material/TipsAndUpdatesOutlined';
 import { QuizChoices } from '../../quiz/QuizChoices.js';
+import { THUMB_WIDTH, viewerScrollbar } from '../../viewerScrollbar.js';
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePdfitI18n } from '../../../i18n/usePdfitI18n.js';
 import type { CommentBook } from '../../../../common/protocol/book-comments/index.js';
@@ -179,10 +180,15 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
           <TipsAndUpdatesOutlined sx={{ fontSize: 16 }}/>
         </IconButton>
       </Box>}
-      {message && <Box key={message.id} dir="ltr" aria-live="polite" sx={{
-        mx: `-${bubblePadding}`, px: bubblePadding, overflowY: 'auto',
-        maxHeight: quiz ? 'min(440px, var(--room, 50dvh))' : 'max(24px, min(200px, 50dvh - 145px))',
-        '&::-webkit-scrollbar-thumb': { border: 0 },
+      {message && <Box key={message.id} dir="ltr" aria-live="polite" sx={theme => {
+        const scrollbar = viewerScrollbar(theme);
+        return {
+          mx: `-${bubblePadding}`, px: bubblePadding, overflowY: 'auto',
+          maxHeight: quiz ? 'min(440px, var(--room, 50dvh))' : 'max(24px, min(200px, 50dvh - 145px))',
+          '&::-webkit-scrollbar': { width: THUMB_WIDTH },
+          '&::-webkit-scrollbar-track': scrollbar.track,
+          '&::-webkit-scrollbar-thumb': scrollbar.thumb,
+        };
       }}>
         <Box dir="auto" sx={{ lineHeight: 1.55, fontWeight: 500, overflowWrap: 'anywhere', wordBreak: 'keep-all', userSelect: 'text',
           '& ol:not([start]):not(:has(> li:nth-child(10)))': { paddingInlineStart: '1.25em' },

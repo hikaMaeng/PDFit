@@ -1,15 +1,16 @@
 import { Box } from '@mui/material';
-import { alpha, useTheme } from '@mui/material/styles';
+import { useTheme } from '@mui/material/styles';
 import { memo, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { describePageStatus } from '../ViewerToolbar/scanPageAppearance.js';
 import { indicatorColor, runs, usePageScan, type LaneValue, type PageRun, type PageIndicators } from '../ViewerToolbar/pageIndicators.js';
 import { favoriteInk } from '../../../common/protocol/favoritePages.js';
 import { useFavoritePages } from '../page-favorites/index.js';
+import { SCAN_LANE_WIDTH, THUMB_WIDTH, viewerScrollbar } from '../viewerScrollbar.js';
 import { RSC as Favorite } from '../page-favorites/resource.js';
 import { RSC } from './resource.js';
 
-export const PAGE_SCROLLBAR_WIDTH = 8;
+export const PAGE_SCROLLBAR_WIDTH = THUMB_WIDTH + SCAN_LANE_WIDTH;
 // See docs/usage.md#page-scrollbar.
 const THUMB_HEIGHT = 12;
 
@@ -51,6 +52,7 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
   const favorites = useFavoritePages();
   const { t, language } = usePdfitI18n();
   const theme = useTheme();
+  const scrollbar = viewerScrollbar(theme);
   const number = useMemo(() => new Intl.NumberFormat(language, { useGrouping: false }), [language]);
   const { visibility, comments, scan, clipPages, annotationPages } = indicators;
   useSyncExternalStore(visibility.subscribe, visibility.getVersion, visibility.getVersion);
@@ -143,8 +145,8 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
     }}>
     <Box data-page-scrollbar-track="" aria-hidden="true" sx={{
       position: 'absolute', top: 0, bottom: 0, right: 0, width: PAGE_SCROLLBAR_WIDTH, pointerEvents: 'none',
-      bgcolor: alpha(theme.palette.background.paper, 0.94), overflow: 'hidden', direction: 'ltr',
-      display: 'grid', gridTemplateColumns: showScan ? 'repeat(3, 1fr) 2px' : 'repeat(3, 1fr)',
+      ...scrollbar.track, overflow: 'hidden', direction: 'ltr',
+      display: 'grid', gridTemplateColumns: showScan ? `repeat(3, 1fr) ${SCAN_LANE_WIDTH}px` : 'repeat(3, 1fr)',
       transition: 'width 120ms ease-out', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
     }}>
       {visibility.visible && <>
@@ -156,10 +158,9 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
           style={{ position: 'absolute', left: 0, right: 0, top: boundedCenter(page, pageCount, 1),
             height: 2, transform: 'translateY(-50%)', backgroundColor: favoriteInk(favorites.colors[page]) }} />)}
       </>}
-      <Box data-page-scrollbar-thumb="" sx={{ position: 'absolute', left: 0, right: showScan ? '2px' : 0,
+      <Box data-page-scrollbar-thumb="" sx={{ position: 'absolute', left: 0, right: showScan ? SCAN_LANE_WIDTH : 0,
         top: boundedCenter(currentPage, pageCount, THUMB_HEIGHT / 2), height: `${THUMB_HEIGHT}px`,
-        transform: 'translateY(-50%)', border: `1px solid ${alpha(theme.palette.text.primary, 0.82)}`,
-        borderRadius: 1, bgcolor: alpha(theme.palette.text.primary, 0.18) }} />
+        transform: 'translateY(-50%)', ...scrollbar.thumb }} />
     </Box>
     {previewPage !== null && <Box aria-hidden="true" sx={{ position: 'absolute', right: 'calc(100% + 6px)',
       top: boundedCenter(previewPage, pageCount, 24), transform: 'translateY(-50%)', maxWidth: 'min(260px, 60vw)',

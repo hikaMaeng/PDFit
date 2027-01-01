@@ -10,7 +10,7 @@ As you drag, Robo dangles from the neck. Its feet swing behind the pointer when 
 
 Robo's eyes and head follow the mouse or pen. On a touchscreen, Robo looks at your finger as soon as it touches the screen, even if you hold still. During a pinch, Robo follows the first finger until you lift it, then follows the remaining finger. When you lift the last finger, Robo looks straight ahead again. With reduced motion on, Robo makes smaller movements and still follows the pointer.
 
-The bubble uses 12 px text with 5 px of padding on each side. Long messages scroll along the right edge. The 5 px gap stays between the text and the scrollbar, and the controls stay in place below the message.
+The bubble uses 12 px text with 5 px of padding on each side. Long messages scroll along the right edge. The 6 px thumb has the same rounded outline and translucent fill as the [viewer scrollbar](usage.md#page-scrollbar). Its length varies with the amount of text. The 5 px gap stays between the text and the scrollbar, and the controls stay in place below the message.
 
 Robo starts open the first time you read a book. Each time you minimize or restore it, PDFit saves your choice for that book in your account. Reopening a book with Robo minimized shows only the small face. Robo waits for you to restore it before asking for a message.
 
