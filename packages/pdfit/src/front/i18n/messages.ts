@@ -5,7 +5,6 @@ import { homeMessages } from './homeMessages.js';
 import { scanMessages } from './scanMessages.js';
 import { realCoverMessages } from './realCoverMessages.js';
 import { bookBotMessages } from './bookBotMessages.js';
-import { bookIndexMessages } from './bookIndexMessages.js';
 import { outlineMessages } from './outlineMessages.js';
 import { RSC as Favorite } from '../components/page-favorites/resource.js';
 import { pageEditMessages } from './pageEditMessages.js';
@@ -45,7 +44,6 @@ const rows = {
   ...calendarMessages,
   ...homeMessages,
   ...bookBotMessages,
-  ...bookIndexMessages,
   ...outlineMessages,
   ...pageEditMessages,
   ...marginNoteMessages,

@@ -113,9 +113,7 @@ The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder
   [viewer popup geometry](../src/front/hooks/useViewerPopupGeometry.ts#useViewerPopupGeometry).
   Browser preferences are scoped to the book. Attached images occupy the article
   width and use the file name as their accessible name.
-* Consumer: the Free viewer. `viewer-search-open` precedes **Contents** and opens **Search this book**. Scope the **Search term** textbox, tabs, tab panels, and result buttons to this dialog. Search uses the active book's folder and filename together. [Viewer search](content-search.md#search-in-the-viewer)
-* Consumers: the library PDF viewer and metadata adapters. `viewer-index-open` follows Contents and opens the non-modal **Index** dialog. Scope keyword inputs and page buttons to the dialog. Each page button's accessible name gives the PDF and book page. Store printed pages with the mapping so repeated adjustments never alter the source numbers. [Book index API](api.md#book-index)
-* The **Index sections** navigation landmark is named in the active language. Its buttons use the displayed initial as their accessible name. Each enabled button controls the region with the same name.
+* Consumer: the Free viewer. `viewer-search-open` opens **Search this book**. Scope the **Search term** textbox, tabs, tab panels, and result buttons to this dialog. Search uses the active book's folder and filename together. [Viewer search](content-search.md#search-in-the-viewer)
 * PDFit must consume the exact `@pdfgpu/core` version recorded by the active
   release contract from the clean sibling `pdfgpu`
   source tree during the build and must

@@ -28,7 +28,6 @@ import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import PageOcrDialog from '../components/PageOcrDialog.js';
 import { PageOcrToolbarButton, ViewerCommentsButton, ViewerDownloadButton, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
 import ViewerDocumentHeader, { ViewerMain } from '../components/ViewerToolbar/ViewerDocumentHeader.js';
-import { ViewerIndexBookContext } from '../components/book-index/context.js';
 import { pageTranslationModel } from '../model/page-translation/index.js';
 import { PAGE_TRANSLATION_CHANGE_EVENT, parseTranslationChange } from '../../common/protocol/page-translation/index.js';
 import { handlePageOcrChange, pageOcrModel, refreshPageOcr } from '../model/pageOcr.js';
@@ -476,7 +475,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     [fileName, folderName, localOcr, revision]);
   const commentsBook = useMemo(() => ({ folder: folderName, filename: fileName, driveFileId: driveFileId ?? undefined }),
     [folderName, fileName, driveFileId]);
-  const indexBook = useMemo(() => ({ ...commentsBook, pageRevision: revision }), [commentsBook, revision]);
   const closeComments = useCallback(() => {
     if (viewerBookCommentsModel.saving) return;
     viewerBookCommentsModel.close();
@@ -687,7 +685,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
         </Button>}>{t(RSC.VIEWER_PDF_OPEN_UNAVAILABLE_ALERT)}</Alert>
       ) : stateLoaded && (!pageEditor || revision !== undefined) ? (
         <PageFavoritesProvider folder={folderName} filename={fileName} revision={revision}>
-        <ViewerIndexBookContext.Provider value={sample ? null : indexBook}>
           <PdfGpuViewer
             readingBook={{ folder: folderName, filename: fileName,
               source: sample ? 'sample:' + driveFileId : driveFileId ? 'drive:' + driveFileId : '' }}
@@ -722,7 +719,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             scanBook={scanBook}
             commentBook={!sample && !pendingUpload ? commentsBook : undefined}
           />
-        </ViewerIndexBookContext.Provider>
         </PageFavoritesProvider>
       ) : (
         <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

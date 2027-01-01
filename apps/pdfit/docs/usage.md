@@ -228,7 +228,7 @@ Choose **Fit Width** or **Fit Height**, use **Zoom −** or **Zoom +**, or enter
 
 Open **Image** and turn on **Deskew** to correct a slight tilt in a scan. New documents open with Deskew off. Switching it on or off keeps your place.
 
-The toolbar uses English captions and shows tooltips in your interface language. Select **Text** for the current page’s text, summary, translation or read-aloud controls. **Scan** appears beside **Text** when pages still need scanning. **Pages** sits between **Index** and **Download** and stays available after the scan finishes.
+The toolbar uses English captions and shows tooltips in your interface language. Select **Text** for the current page’s text, summary, translation or read-aloud controls. **Scan** appears beside **Text** when pages still need scanning. **Pages** sits between **Contents** and **Download** and stays available after the scan finishes.
 
 Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
@@ -254,7 +254,7 @@ The three buttons at the top right let you follow your system theme or choose li
 
 Choose **No replies**, **Anyone** or **Signed-in users only**. Private posts always require sign-in. The author can read and delete replies from the original comment. Turning replies off hides earlier replies on the post and keeps them for the author. A reply holds up to 2,000 characters. Each comment accepts up to 15 replies per minute and holds up to 500 replies.
 
-Open **Search** to the left of **Contents** and enter a term. Use the tabs to search this book's contents, indexed pages, clips, or comments. Select a result to jump to its page or open the matching clip or comment. [Search scopes and indexing](../../../packages/pdfit/docs/content-search.md#search-in-the-viewer)
+Open **Search** and enter a term. Use the tabs to search this book's contents, indexed pages, clips, or comments. Select a result to jump to its page or open the matching clip or comment. [Search scopes and indexing](../../../packages/pdfit/docs/content-search.md#search-in-the-viewer)
 
 The annotation tool palette and clip list float above the full-width PDF. Use the chevron at the top of the palette to collapse or expand the tools. The browser remembers both panel positions.
 
@@ -284,16 +284,6 @@ Use **Insert page** to add a blank page or an image before or after the selected
 
 Edits overwrite the original PDF at its library path. The editor supports PDFs up to 256 MiB and images up to 20 MiB. Signed and encrypted PDFs require a different workflow. A PDF must keep at least one page. When you delete a page, saved clips from it remain in the clip collection with a deleted-page label.
 
-## Book index
-
-Open **Index** beside **Contents**. Choose **Paste OCR text**, paste the text from the book’s index, and select **Organize**. The preview joins repeated keywords and expands ranges such as `19–21` into page links. Open **Lines to review** to see text that could not be matched to a page. If OCR mixed the columns, paste one column at a time. Each import adds to the draft.
-
-Set **PDF page for book page 1** to the PDF page where the printed numbering begins. If printed page 1 is PDF page 7, the link for printed page 45 opens PDF page 51. The preview updates at once. References outside the PDF remain visible and disabled.
-
-Use **Edit** to add a keyword, change its name or original page numbers, or delete it. **Save** keeps the keywords and page mapping with the book. Select a page link to jump to that page. On phones, the index closes so you can read the page. On larger screens it stays open.
-
-The buttons below the title bar stay in place as the index scrolls. Select **#**, **a–z**, or **가–하** to jump to a section. Korean tense initials share their base section, so **가** also includes words beginning with **ㄲ**. The list shows every match, and search disables buttons for sections with no matches.
-
 ## Select text on a page
 
 Drag across the text to select and copy it. On a touch screen, press and
@@ -310,7 +300,7 @@ with multiple columns or tables can copy in a different reading order.
 
 ## Viewer popups
 
-On phones, each popup fills the screen. Scroll the middle to read more. The title and any bottom controls stay in place. If a second popup opens, close it to return to the first one. Selecting a page in **Contents** or **Index** closes the popup. Rotation between portrait and landscape keeps the full-screen layout. The phone layout leaves your desktop window positions unchanged.
+On phones, each popup fills the screen. Scroll the middle to read more. The title and any bottom controls stay in place. If a second popup opens, close it to return to the first one. Selecting a page in **Contents** closes the popup. Rotation between portrait and landscape keeps the full-screen layout. The phone layout leaves your desktop window positions unchanged.
 
 ### Floating windows on larger screens
 
@@ -318,11 +308,11 @@ When floating windows overlap, press the title bar of the window you want to bri
 
 Drag anywhere on a popup or panel's title bar with a mouse or finger, including the title text and the space around it. The buttons in the bar still respond to clicks and taps. To move with the keyboard, focus the title bar and use the arrow keys. Hold Shift for larger steps. You can drag a window past either side or below the screen. A 20 × 20 pixel square of its upper-left or upper-right corner remains visible. Drag that corner to bring the window back.
 
-An open popup can receive changes made in another tab. For example, a clip editor keeps the comment you are typing while showing a newly saved border color. Comments, Contents, Index, and page OCR keep your draft during a refresh. Close or cancel editing to see the latest saved data.
+An open popup can receive changes made in another tab. For example, a clip editor keeps the comment you are typing while showing a newly saved border color. Comments, Contents, and page OCR keep your draft during a refresh. Close or cancel editing to see the latest saved data.
 
 Use **Refresh** in a popup's title bar to read the latest saved data for that book or page. The button also works in search results, scan status, clips, translation, file information, and annotation style. Wait for a save to finish if the button is disabled.
 
-Comments, page OCR, Contents, and Index keep the viewer usable while they are open. Drag the lower-right corner to resize them or focus it and use the arrow keys. Close with the upper-right X or press Escape while the popup has focus. The browser remembers their positions and sizes for each book. These windows fit temporarily when the viewport shrinks and return to their saved geometry when there is room again. Download, scan, file information, clip editing, and settings popups open at their usual positions each time.
+Comments, page OCR, and Contents keep the viewer usable while they are open. Drag the lower-right corner to resize them or focus it and use the arrow keys. Close with the upper-right X or press Escape while the popup has focus. The browser remembers their positions and sizes for each book. These windows fit temporarily when the viewport shrinks and return to their saved geometry when there is room again. Download, scan, file information, clip editing, and settings popups open at their usual positions each time.
 
 Use the small and large **F** buttons at the top right of the text area to decrease or increase the text size by 1 px. Comments, clip memos, translation results, and OCR start at 14 px and can go from 10 to 32 px. The browser remembers the size for each book and popup type. Page OCR and clip OCR use the same OCR size for that book.
 

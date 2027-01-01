@@ -80,7 +80,15 @@ test('OCR upgrades preserve old originals and restrict global search to current,
     const modified_at = new Date(1000).toISOString();
     const books = ['active', 'offline', 'editing', 'obsolete'].map(filename => ({ folder: 'A', filename, size: 42, modified_at }));
     await store.syncBooks(books);
+    const legacyTable = async () => (await pool.query("SELECT to_regclass('book_indexes') AS name")).rows[0].name;
+    assert.equal(await legacyTable(), null);
     await pool.query(`
+      CREATE TABLE book_indexes (
+        folder text, filename text, revision uuid NOT NULL, payload jsonb NOT NULL,
+        PRIMARY KEY (folder, filename),
+        FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE
+      );
+      INSERT INTO book_indexes VALUES ('A', 'active', gen_random_uuid(), '{}');
       ALTER TABLE book_page_ocr_search DROP COLUMN body_is_full;
       DROP INDEX reader_blank_pages, ocr_page_cover;
       DROP STATISTICS ocr_page_source_stats;
@@ -91,7 +99,9 @@ test('OCR upgrades preserve old originals and restrict global search to current,
       INSERT INTO pdf_page_edit_pending(folder,filename,entry) VALUES ('A','editing','{}');
     `);
     await store.ensureSchema();
+    assert.equal(await legacyTable(), null);
     await store.ensureSchema();
+    assert.equal(await legacyTable(), null);
     const { rows: [indexes] } = await pool.query(`SELECT to_regclass('reader_blank_pages') IS NOT NULL AS blank,
       to_regclass('ocr_page_cover') IS NOT NULL AS cover,
       EXISTS (SELECT 1 FROM pg_statistic_ext WHERE stxrelid='book_page_ocr_search'::regclass

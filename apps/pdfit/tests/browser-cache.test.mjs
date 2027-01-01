@@ -162,7 +162,7 @@ test('validator hints survive a tab reset, stay bounded and clear on logout', as
   t.after(() => { delete globalThis.window; delete navigator.serviceWorker; });
   const account = startReadCache('test');
   // No Promise for unvalidated reads. Awaiting even a resolved Promise defers the real fetch.
-  for (const path of ['/api/ocr/page?pageIndex=102', '/api/book-index/AI/file', '/api/folders/Library/files/book.pdf',
+  for (const path of ['/api/ocr/page?pageIndex=102', '/api/search/book-content/page-ocr?folder=AI&filename=file.pdf&q=sample', '/api/folders/Library/files/book.pdf',
     '/api/book-sharing/books/id/pdf', '/api/drive/mounts/id/pdf/book']) {
     assert.equal(account.hint(new Request('https://reader.test' + path), new Headers()), undefined);
   }

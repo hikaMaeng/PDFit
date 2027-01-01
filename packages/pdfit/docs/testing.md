@@ -129,7 +129,6 @@ GPU viewer browser contract:
   the PDFGPU source 35% is the PDFit display 100% endpoint.
 * `data-testid="bookmark-capture-surface"`, `bookmark-drag-preview`,
   `bookmark-page-overlay`, `bookmark-card`, `clip-resize-se`, and `bookmark-editor`
-* `viewer-index-open` opens the named **Index** dialog. Scope page buttons and search to that dialog. Use the **Index sections** navigation landmark to find the initial buttons. The [browser plan](../../../apps/pdfit/tests/plans/viewer-book-index-20261129.md) covers OCR review, section jumps in a long index, page mapping, and persistence.
 * `viewer-search-open` opens **Search this book**. Use the named dialog, **Search term** textbox, and named tabs. The [browser plan](../../../apps/pdfit/tests/plans/viewer-book-search-20261129.md) covers same-name books in separate folders, page jumps, and record previews.
 
 Scope **Clips** to the **PDF annotation tools** complementary landmark. Initially,

@@ -39,7 +39,6 @@ const action = (id: string, label: string, description: string, kind: ActionKind
     id, label, description, kind, parameters: object(properties, required), ...(surfaces && { surfaces }),
   });
 const outlineEntry = object({ key: { ...name, pattern: '^\\d+(?:\\.\\d+)*$' }, title: string(), depth: integer(0, 31), page: nullable(page) });
-const indexEntry = object({ term: nonempty(250), pages: array(page, 500) });
 const point = object({ x: number(-1_000_000), y: number(-1_000_000) });
 const annotationGeometry = object({ x: number(-1_000_000), y: number(-1_000_000), width: number(), height: number(), text: string(20_000), fontSize: number(1, 1000),
   start: point, end: point, points: array(point, 10_000) }, []);
@@ -56,7 +55,7 @@ const modelCandidate = { anyOf: [
 const driveBook = { mountId: id, fileId: id };
 // The comment body is the question. `correct` is the 0-based index of the right choice.
 const commentQuiz = object({ choices: { ...array(nonempty(200), 6), minItems: 2 }, correct: integer(0, 5), explanation: string(1000), feedback: array(string(1000), 6) }, ['choices', 'correct']);
-const viewerPanel = choices('outline','index','search','ocr','translation','comments','clips','export','summary','metadata','scan');
+const viewerPanel = choices('outline','search','ocr','translation','comments','clips','export','summary','metadata','scan');
 const speechLine = object({ id, text: nonempty(10000) }, ['text']);
 
 export const actionCatalog: ActionSpec[] = [
@@ -129,10 +128,8 @@ export const actionCatalog: ActionSpec[] = [
   action('viewer.outline_import', '원문으로 목차 만들기', 'Use the viewer text outline import and matching, optionally set the printed-to-physical page offset and save.', 'change', { text:nonempty(100000), printedPage:page,pdfPage:page, save:boolean }, ['text'], viewerOnly),
   action('viewer.outline_set_page', '목차 페이지 지정', 'Set one outline item to a physical PDF page, or remove its destination with null.', 'change', { key:id,page:nullable(page) }, ['key','page'], viewerOnly),
   action('viewer.outline_log', '목차 생성 로그 조회', 'Read the actual outline discovery and match progress log.', 'read', {}, [], viewerOnly),
-  action('viewer.index_import', '색인 텍스트 가져오기', 'Parse index entries from reader-provided source text using the normal index import model.', 'change', { text:nonempty(100000),firstPdfPage:page,save:boolean }, ['text'], viewerOnly),
   action('viewer.ocr_control', 'OCR 패널 조작', 'Control OCR/summary viewer panel follow mode, tab, offset, refresh or close.', 'viewer', { operation:choices('state','follow','tab','move','refresh','close'),enabled:boolean,tab:choices('ocr','summary'),offset:integer(-1000000,1000000) }, ['operation'], viewerOnly),
   action('viewer.speech_control', '낭독 조작', 'Play, pause, stop, seek or change viewer reading volume (0–100 percent) or rate by one step (+1/-1).', 'viewer', { operation:choices('state','play','pause','stop','volume','rate','seek'), volume:number(0,100),step:{enum:[-1,1],type:'integer'},lineId:id }, ['operation'], viewerOnly),
-  action('viewer.index_filter', '색인 검색', 'Set the visible index panel search query.', 'viewer', {query:string(1000)}, ['query'], viewerOnly),
   action('viewer.robo', '뉴런 로봇 말풍선 조작', 'The robot companion (로봇, 뉴런) on the viewer that talks in a speech bubble (말풍선) about the page being read. state reads its bubble and the reader\'s rating of it (1 liked, -1 disliked, 0 none). previous/next turn it; answer or retry its quiz (choice is 0-based); comment saves it as a book comment; minimize/restore fold it. like/dislike rate the shown bubble, optionally with reasons (like: fresh, useful, fun; dislike: obvious, hard, wrong, tone, offtopic) and a note saying what the reader wants from the robot; clear_rating removes the rating. dismiss removes the shown bubble for good and undo_dismiss brings it back within a few seconds. card opens the list of instructions the robot follows for this reader (로봇이 참고하는 내용) and returns it with the quiz level, waiting reactions and last reflection; card_close closes it. card_add writes a line (text, when: line for all lessons, core, concept, compare, condition, example, steps, quiz, or all; scope: book for this book, reader for every book), card_edit changes the line guideId, card_remove deletes it. reflect makes the robot fold the waiting reactions into the card now.', 'change', { operation:choices('state','previous','next','answer','retry','comment','minimize','restore','like','dislike','clear_rating','dismiss','undo_dismiss','card','card_close','card_add','card_edit','card_remove','reflect'), choice:integer(0,5), reasons:array(choices('fresh','useful','fun','obvious','hard','wrong','tone','offtopic'), 5), note:nonempty(300), guideId:{ type:'string', pattern:'^[1-9]\\d{0,18}$' }, text:nonempty(200), when:choices('line','core','concept','compare','condition','example','steps','quiz','all'), scope:choices('book','reader') }, ['operation'], viewerOnly),
   action('viewer.back', '서재로 돌아가기', 'Leave the reader for the folder of this book, like the back button in its header. The reader closes, so make it the last step.', 'viewer', {}, [], viewerOnly),
   action('viewer.outline_stop', '목차 쪽 매칭 중지', 'Stop matching imported table-of-contents rows to PDF pages and keep what was matched.', 'viewer', {}, [], viewerOnly),
@@ -165,9 +162,6 @@ export const actionCatalog: ActionSpec[] = [
   action('outline.save', '목차 저장', 'Replace the stored outline with provided verified entries. Use null for unknown page destinations.', 'change', { ...book, entries: array(outlineEntry, 5000) }, ['entries']),
   action('outline.delete', '목차 삭제', 'Explicitly delete the saved outline and preserve its deleted state.', 'change', book),
   action('outline.align', '목차 제목 실제 페이지 연결', 'Match unlinked visible outline titles against the actual PDF text-layer and unique saved OCR evidence. Save verified links only; queue missing OCR when useful and report unresolved entries. The server resumes this action with its recorded expectedOutline after a pending scan completes.', 'change', { scanMissing:boolean, expectedOutline: { type:'string', pattern:'^[a-fA-F0-9]{64}$' } }, [], viewerOnly),
-  action('index.read', '색인 읽기', 'Read the subject index and its revision.', 'read', book),
-  action('index.save', '색인 저장', 'Save index entries atomically with expected revision. Null expected revision means no stored index.', 'change', { ...book, firstPdfPage: page, entries: array(indexEntry, 5000), expectedRevision: nullable(id) }, ['firstPdfPage', 'entries', 'expectedRevision']),
-  action('index.reset', '색인 초기화', 'Clear a book index with its expected revision.', 'change', { ...book, expectedRevision: nullable(id) }, ['expectedRevision']),
   action('comments.list', '코멘트 목록', 'Read book comments by list-page, optionally filtered by referenced PDF page.', 'read', { ...book, listPage: page, referencePage: page, id: commentId }),
   action('comments.attach_diagram', '코멘트에 다이어그램 추가', 'Append a diagram to an existing comment without replacing text or images. Use the comment id from comments.list and diagramId from create_diagram or latest.', 'change', { id: commentId, diagramId: id }, ['id'], ['viewer']),
   action('comments.create', '코멘트 작성', 'Create a book comment with optional physical-page references and reader-provided image attachment indices. To save a multiple-choice quiz, pass quiz: body is then the question, choices are 2-6 distinct options, correct is the 0-based answer, explanation and per-choice feedback are optional. One comment holds one question.', 'change', { ...book, body: string(10000), referencePages: array(page, 100), quiz: commentQuiz, diagramId:{...id,description:'create_diagram artifactId or latest. attachments are ONLY user uploads.'},attachments:array(integer(1,3),3) }, ['body']),
@@ -288,7 +282,7 @@ export function validateActionArgs(spec: ActionSpec, args: unknown): boolean {
 }
 
 const localViewerOnly = new Set([
-  'comments.attach_diagram','outline.align','viewer.outline_import','viewer.outline_set_page','viewer.index_import','viewer.index_filter',
+  'comments.attach_diagram','outline.align','viewer.outline_import','viewer.outline_set_page',
   'viewer.ocr_control','viewer.speech_control','viewer.robo','viewer.outline_stop','viewer.comments_control','viewer.edit_pdf','viewer.annotation_style','viewer.annotation_select','viewer.annotation_sync',
   'viewer.undo','viewer.redo','annotations.list','annotations.create','annotations.edit','annotations.delete',
 ]);
@@ -318,7 +312,7 @@ export function validateActionContext(spec:ActionSpec,args:Record<string,unknown
   const access=context.viewer?.access??'local';
   if((spec.id==='viewer.open'||spec.id==='viewer.panel')&&args.panel==='metadata'&&context.viewer?.metadataEnabled!==true)return false;
   if(access!=='local') {
-    const localBookApi=spec.id.startsWith('ocr.')||spec.id.startsWith('outline.')||spec.id.startsWith('index.')||spec.id.startsWith('comments.')||spec.id.startsWith('translation.')||spec.id.startsWith('speech.')||spec.id.startsWith('bookstore.')||['clips.list','library.open_book','library.rename_book','library.move_book','library.delete_book','library.favorite_set','library.reading_progress','library.set_reading_progress','tags.book','tags.add','tags.remove','tags.auto','cover.apply','cover.upload','cover.restore','sharing.grants','sharing.send_book','library.book_content'].includes(spec.id);
+    const localBookApi=spec.id.startsWith('ocr.')||spec.id.startsWith('outline.')||spec.id.startsWith('comments.')||spec.id.startsWith('translation.')||spec.id.startsWith('speech.')||spec.id.startsWith('bookstore.')||['clips.list','library.open_book','library.rename_book','library.move_book','library.delete_book','library.favorite_set','library.reading_progress','library.set_reading_progress','tags.book','tags.add','tags.remove','tags.auto','cover.apply','cover.upload','cover.restore','sharing.grants','sharing.send_book','library.book_content'].includes(spec.id);
     if(localBookApi) {
       if(typeof args.folder!=='string'||typeof args.filename!=='string')return false;
       if(args.folder===context.book?.folder&&args.filename===context.book?.filename&&args.driveFileId===context.book?.driveFileId)return false;

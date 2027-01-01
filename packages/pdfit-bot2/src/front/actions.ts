@@ -200,7 +200,7 @@ async function commentImages(command: Bot2Command, host:Host, existing?: JsonRec
   return payload;
 }
 
-type Invalidation = 'outline' | 'index' | 'comments' | 'page-ocr' | 'clip-ocr' | 'clip-memo' | 'annotation' | 'speech';
+type Invalidation = 'outline' | 'comments' | 'page-ocr' | 'clip-ocr' | 'clip-memo' | 'annotation' | 'speech';
 async function invalidate(host: Host, book: Book, kind: Invalidation) {
   // The app owns the account-scoped content-change bus. Server writes must refresh the real UI model.
   await host.execute('host.invalidate', { book, kind }).catch(() => undefined);
@@ -566,16 +566,6 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     }
     case 'outline.delete': return contentMutation(send(path('/api/outlines'), 'DELETE', undefined, await revision()), 'outline');
     case 'outline.align': return alignOutline(context, host, signal, a.scanMissing!==false, typeof a.expectedOutline === 'string' ? a.expectedOutline : undefined);
-    case 'index.read': return get(path('/api/book-index'));
-    case 'index.save': {
-      const target = path('/api/book-index');
-      const previous = record(record((await get(target)).data)?.stored);
-      if ((previous?.revision ?? null) !== a.expectedRevision) throw new ActionFailure('The index changed. Read its current revision first.');
-      const oldIndex = record(previous?.index);
-      const pageMap = oldIndex?.firstPdfPage === a.firstPdfPage ? oldIndex?.pageMap : undefined;
-      return contentMutation(send(target, 'PUT', { index: { firstPdfPage: a.firstPdfPage, entries: a.entries, pageMap }, expectedRevision: a.expectedRevision }, await revision()), 'index');
-    }
-    case 'index.reset': return contentMutation(send(path('/api/book-index'), 'PUT', { index: { firstPdfPage: 1, entries: [] }, expectedRevision: a.expectedRevision }, await revision()), 'index');
     case 'comments.list': return get('/api/book-comments' + bookQuery({ id: a.id, page: a.listPage, referencePage: a.referencePage }));
     case 'comments.create': return contentMutation(send('/api/book-comments' + bookQuery({ id: command.id }), 'POST', { body: a.body, referencePages: a.referencePages,quiz: a.quiz,images:await commentImages(command,host) }, await revision()), 'comments');
     case 'comments.attach_diagram':
@@ -778,7 +768,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
 }
 
 const confirmationActions = new Set([
-  'library.delete_folder', 'library.delete_book', 'tags.delete', 'tag_folders.remove', 'ocr.delete', 'outline.delete', 'index.reset',
+  'library.delete_folder', 'library.delete_book', 'tags.delete', 'tag_folders.remove', 'ocr.delete', 'outline.delete',
   'calendar.delete_plan', 'sharing.send_book', 'sharing.send_tag', 'sharing.revoke', 'sharing.dismiss', 'drive.remove_mount',
   'drive.remove_account', 'settings.server_delete',
   'tags.delete_all','speech.script_reset','drive.clip_delete','drive.comment_delete','settings.model_candidate_delete','settings.mcp_delete','settings.mcp_create',
@@ -791,7 +781,7 @@ async function confirmAction(command: Bot2Command, context: Bot2Context, signal:
       && !(command.action==='viewer.outline_import'&&command.args.save===true)
       && !(command.action==='settings.mcp_select'&&command.args.enabled===true)) return null;
   const args = command.args;
-  const bookTarget = ['library.delete_book', 'ocr.delete', 'outline.delete', 'index.reset', 'sharing.send_book', 'viewer.edit_pdf'].includes(command.action);
+  const bookTarget = ['library.delete_book', 'ocr.delete', 'outline.delete', 'sharing.send_book', 'viewer.edit_pdf'].includes(command.action);
   const targetFields = bookTarget ? [args.folder ?? context.book?.folder, args.filename ?? context.book?.filename, args.page ?? (command.action === 'ocr.delete' ? context.page : undefined)]
     : [args.folder, args.tag, args.name, args.id, args.mountId,args.fileId,args.serverId,args.role,typeof args.url==='string'?endpointLabel(args.url):undefined];
   const target = targetFields.filter(item => typeof item === 'string' || typeof item === 'number').join(' / ');

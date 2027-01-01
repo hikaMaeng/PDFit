@@ -14,8 +14,6 @@ import { createTagFoldersRouter } from '../api/tag-folders/index.js';
 import { TAG_FOLDERS_PATH } from '../../common/protocol/tagFolders/index.js';
 import { createViewerStateRouter } from '../api/viewer-state/index.js';
 import { createOutlinesRouter } from '../routes/outlines.js';
-import { createBookIndexRouter } from '../routes/bookIndex.js';
-import { BOOK_INDEX_PATH } from '../../common/protocol/book-index/index.js';
 import { createBookmarksRouter } from '../api/bookmarks/index.js';
 import { createAnnotationsRouter } from '../api/annotations/index.js';
 import { createBookCommentsRouter } from '../routes/bookComments.js';
@@ -131,7 +129,6 @@ export function createPdfitMetadataRouterMounts(
     { path: '/api/events', router: createEventsRouter(eventBus) },
     { path: '/api/viewer-state', router: createViewerStateRouter(metadataStore) },
     { path: '/api/outlines', router: createOutlinesRouter(metadataStore, undefined, catalog) },
-    { path: BOOK_INDEX_PATH, router: createBookIndexRouter(metadataStore) },
     { path: '/api/bookmarks', router: createBookmarksRouter(metadataStore, bookmarkOcr) },
     { path: '/api/annotations', router: createAnnotationsRouter(metadataStore) },
     { path: BOOK_COMMENTS_PATH, router: createBookCommentsRouter(metadataStore) },

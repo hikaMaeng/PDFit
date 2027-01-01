@@ -14,4 +14,4 @@ OCR과 번역 초안은 편집기에서 읽는다. 낭독 대본은 줄이 추�
 
 ## 확인 방법
 
-공용 패키지를 빌드한 뒤 저장소 루트에서 `node --test packages/pdfit/tests/*render*.test.mjs`를 실행한다. Chrome에서 확인한 동작과 표본 크기는 [렌더링 시험 보고서](../tests/reports/20261216-react-render.md)에 있다. OCR과 찾아보기의 지연은 [브라우저 시간 측정](api.md#reader-timing)으로 요청 전송, 응답, DOM 변경, 화면 표시를 따로 확인한다.
+공용 패키지를 빌드한 뒤 저장소 루트에서 `node --test packages/pdfit/tests/*render*.test.mjs`를 실행한다. Chrome에서 확인한 동작과 표본 크기는 [렌더링 시험 보고서](../tests/reports/20261216-react-render.md)에 있다. OCR과 목차의 지연은 [브라우저 시간 측정](api.md#reader-timing)으로 요청 전송, 응답, DOM 변경, 화면 표시를 따로 확인한다.

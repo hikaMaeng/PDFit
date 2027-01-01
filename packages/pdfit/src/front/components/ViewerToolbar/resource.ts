@@ -22,7 +22,6 @@ export const toolbarLabels = {
   comments: 'Comments',
   search: 'Search',
   contents: 'Contents',
-  index: 'Index',
   scan: 'Scan',
   pages: 'Pages',
 } as const;

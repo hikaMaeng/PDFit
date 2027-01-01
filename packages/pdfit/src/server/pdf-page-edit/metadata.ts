@@ -70,11 +70,6 @@ export function pageRevisionMetadata(store: MetadataStore, edits: PageEditCoordi
     write({ folder, filename }, () => store.initializeBookOutline!(folder, filename, entries, id));
   if (store.compareBookOutline) overrides.compareBookOutline = (folder, filename, expected, entries, id) =>
     write({ folder, filename }, () => store.compareBookOutline!(folder, filename, expected, entries, id));
-  const index = store.bookIndex;
-  if (index) overrides.bookIndex = {
-    read: (book) => read(book, () => index.read(book)),
-    write: (book, data) => write(book, () => index.write(book, data)),
-  };
   const comments = store.bookComments;
   if (comments) overrides.bookComments = {
     ...comments,

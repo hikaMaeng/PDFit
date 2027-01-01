@@ -26,7 +26,6 @@ import HeightIcon from '@mui/icons-material/Height';
 import TuneIcon from '@mui/icons-material/Tune';
 import TocIcon from '@mui/icons-material/Toc';
 import SearchIcon from '@mui/icons-material/Search';
-import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import TextSnippetOutlinedIcon from '@mui/icons-material/TextSnippetOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
@@ -40,15 +39,10 @@ export { ToolbarButton } from './ToolbarButton.js';
 import { ScanControls, ScanPagesButton } from './ScanControls.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { COMMENT } from '../book-comments/resource.js';
-import { ViewerIndexBookContext } from '../book-index/context.js';
 import type { AssistantPanelRegistrar } from '../../assistantHost.js';
 import type { SearchTab } from '../book-search/resource.js';
 import type { SearchHit } from '../book-search/BookSearchResults.js';
 import { searchApi } from '../../api/search.js';
-import { BookIndexPopup } from '../book-index/BookIndexPopup.js';
-import { RSC as IndexRsc } from '../book-index/resource.js';
-import { getBookIndexModel } from '../../model/book-index/model.js';
-import type { IndexBook } from '../../../common/protocol/book-index/index.js';
 import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
 import { ViewerBookSearchContext } from '../book-search/context.js';
 import BookSearchDialog from '../book-search/BookSearchDialog.js';
@@ -162,62 +156,6 @@ const ImageControls = memo(function ImageControls({ colorAdjustments: colors, on
       showBackgroundControl={showBackgroundControl} deskew={deskew} pageCount={pageCount} />
   </>;
 });
-
-function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, registerAssistantPanel }: {
-  book: IndexBook & { pageRevision?: string | null }; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage']; registerAssistantPanel?: AssistantPanelRegistrar;
-}) {
-  const { t } = usePdfitI18n();
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  const id = useId();
-  const model = getBookIndexModel(book, book.pageRevision);
-  const started = useRef<typeof model>();
-  const show = useCallback(() => {
-    if (!pageCount) return false;
-    if (!open) {
-      started.current = model;
-      void model.load();
-      setOpen(true);
-    }
-    return true;
-  }, [model, open, pageCount]);
-  useEffect(() => {
-    if (open && pageCount && started.current !== model) {
-      started.current = model;
-      void model.load();
-    }
-  }, [open, pageCount, model]);
-  useEffect(() => {
-    const state = () => ({ open, mode: model.mode, pending: model.pending, error: model.error, entries: model.savedIndex.entries.length });
-    const unregisterAssistant = registerAssistantPanel?.('index', {
-      open: show, state,
-      close: () => {
-        if (model.pending === 'save') throw new Error('The index is being saved.');
-        if (model.mode !== 'view') model.cancel();
-        setOpen(false); trigger.current?.focus({ preventScroll: true });
-        return { ...state(), open: false };
-      },
-      refresh: async () => { if (model.mode !== 'view') throw new Error('The index is being edited.'); await model.load(); return state(); },
-    });
-    return () => { unregisterAssistant?.(); };
-  }, [show, registerAssistantPanel, model, open]);
-  const phone = usePhoneViewer();
-  const close = () => {
-    setOpen(false);
-    trigger.current?.focus({ preventScroll: true });
-  };
-  return <>
-    <ToolbarButton icon={<FormatListBulletedIcon />} caption={labels.index} label={t(IndexRsc.VIEWER_INDEX_OPEN_BUTTON)}
-      data-testid="viewer-index-open" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
-      disabled={!pageCount} color={open ? 'primary' : 'default'} onClick={(event) => {
-        trigger.current = event.currentTarget;
-        if (open) close(); else show();
-      }} />
-    {open && pageCount > 0 && <BookIndexPopup id={id} bookKey={bookKey} model={model}
-      toolbar={trigger.current?.closest<HTMLElement>('[role="toolbar"]') ?? null}
-      pageCount={pageCount} onPage={(page) => { onSubmitPage(String(page)); if (phone) close(); }} close={close} />}
-  </>;
-}
 
 function BookSearchControl({ search, pageCount, navigate, openOutline, registerAssistantPanel }: {
   search: NonNullable<React.ContextType<typeof ViewerBookSearchContext>>;
@@ -386,11 +324,9 @@ const DisplayControls = memo(function DisplayControls(props: Pick<Props,
 
 const BookControls = memo(function BookControls(props: Pick<Props,
   'pageCount' | 'scanBook' | 'outlineId' | 'onOpenOutline' | 'outlineDisabled' | 'onNavigateToPage' |
-  'outlinePanel' | 'outlineOpen' | 'onSubmitPage' | 'registerAssistantPanel'>) {
+  'outlinePanel' | 'outlineOpen' | 'registerAssistantPanel'>) {
   const { t } = usePdfitI18n();
-  const indexBook = useContext(ViewerIndexBookContext);
   const search = useContext(ViewerBookSearchContext);
-  const indexKey = indexBook && JSON.stringify([indexBook.folder, indexBook.filename, indexBook.driveFileId, indexBook.pageRevision]);
   const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
   const outlineButton = (open: boolean) => (
       <ToolbarButton icon={<TocIcon />} caption={labels.contents} label={t('tableOfContents')}
@@ -404,8 +340,6 @@ const BookControls = memo(function BookControls(props: Pick<Props,
     {props.outlinePanel
       ? <ViewerPanelSlot panel={props.outlinePanel}>{outlineButton}</ViewerPanelSlot>
       : outlineButton(!!props.outlineOpen)}
-    {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)} registerAssistantPanel={props.registerAssistantPanel}
-      pageCount={props.pageCount} onSubmitPage={props.onSubmitPage} />}
   </>;
 });
 
@@ -483,8 +417,7 @@ export function ViewerToolbar(props: Props) {
       {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} registerAssistantPanel={props.registerAssistantPanel} />}
     <BookControls pageCount={props.pageCount} scanBook={props.scanBook} outlineId={props.outlineId}
       onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} registerAssistantPanel={props.registerAssistantPanel}
-      onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen}
-      onSubmitPage={props.onSubmitPage} />
+      onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen} />
     {scanBook && <ScanPagesButton {...scanBook} panel={pagesPanel} />}
     {props.onDownload && <ViewerDownloadButton onDownload={props.onDownload} />}
   </ViewerToolbarFrame>;

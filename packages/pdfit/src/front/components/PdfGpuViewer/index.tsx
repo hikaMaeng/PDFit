@@ -42,8 +42,6 @@ import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
 import { getOutlineModel } from '../../viewer/outlineModel.js';
 import { assistantTabId, type AssistantHost, type AssistantPanelRegistrar, type AssistantPanelControls } from '../../assistantHost.js';
 import { assistantOutlineState, matchAssistantOutline, runAssistantOutlineAction } from '../../viewer/assistantOutline.js';
-import { runAssistantIndexAction } from '../../viewer/assistantIndex.js';
-import { getBookIndexModel } from '../../model/book-index/model.js';
 import type { PdfPageEditOperation } from '../../../common/protocol/pdf-page-edit/index.js';
 import { PDF_PAGE_EDIT_MAX_BYTES } from '../../../common/protocol/pdf-page-edit/index.js';
 import { downloadExportFile, exportBaseName, formatDocumentExportMarkdown, loadDocumentExportBundle, originalPdfDownloadUrl } from '../../export/documentExport.js';
@@ -667,16 +665,6 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       const existingClip = action === 'viewer.clip_recapture' ? bookmarks.find(item => item.id === args.id && !item.pageDeleted) : undefined;
       const page = typeof args.page === 'number' ? args.page : existingClip ? existingClip.pageIndex + 1 : current.activePage ?? 1;
       if (!Number.isInteger(page) || page < 1 || page > current.pageCount) throw new Error('Invalid PDF page.');
-      if (action === 'viewer.index_import' || action === 'viewer.index_filter') {
-        if (assistantViewer.access !== 'local') throw new Error('The book index is unavailable in this reader.');
-        const index = getBookIndexModel(assistantViewer.book, documentRevision());
-        const release = index.subscribe(() => undefined);
-        try {
-          const result = await runAssistantIndexAction(index, action, args, current.pageCount);
-          if (action === 'viewer.index_filter' || args.save !== true) await assistantPanels.current.get('index')?.open({});
-          return result;
-        } finally { release(); }
-      }
       if (action === 'viewer.panel') {
         const panel = args.panel, operation = args.operation;
         if (typeof panel !== 'string' || typeof operation !== 'string' || !['state', 'close', 'refresh'].includes(operation)) throw new Error('Invalid panel operation.');

@@ -56,7 +56,7 @@ export function BookSearchResults({ book, query, tab, pageCount, select, refresh
     };
     const unsubscribe = subscribeBookContentChanges(book, (kind) => {
       const scope = kind === 'comments' ? 'book-comment' : kind;
-      if (scope === 'index' || (tab !== 'semantic' && scope !== tab)) return;
+      if (tab !== 'semantic' && scope !== tab) return;
       invalidate();
     });
     const onFocus = () => { if (!searching) invalidate(); };

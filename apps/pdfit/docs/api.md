@@ -92,13 +92,13 @@ AI server records accept `botContextTokens` on create and update. An integer fro
 
 ## Reader timing
 
-Append `pdfitTiming=1` to the query string of a Free viewer URL in the active Chrome tab. Open the OCR, outline or index panel from the toolbar. The small `PDFitTiming` line reports the latest result. Reload without the flag to stop. Diagnostics contain no file names, SQL or page content.
+Append `pdfitTiming=1` to the query string of a Free viewer URL in the active Chrome tab. Open the OCR or outline panel from the toolbar. The small `PDFitTiming` line reports the latest result. Reload without the flag to stop. Diagnostics contain no file names, SQL or page content.
 
 `click` is the event timestamp in Unix milliseconds. The following fields are elapsed milliseconds from that click. `dispatch` records the capture listener. `fetch` records the start of the account fetch wrapper. `nativeFetch` records when Chrome starts the fetch. Chrome supplies `request`, `first` and `end` from Resource Timing. `headers` records the fetch promise resolution and `json` records JSON decoding. `dom` is the first observed result text. `paint` comes from Chrome Element Timing when available. `frame` records the second animation frame and is only a fallback estimate. Discard hidden-tab observations. When `beforeResponse` is true, the result reached the DOM before the click's GET finished decoding, or no new GET was needed. The network fields only cover requests started after that click. A missing `paint` means Chrome did not report a paint time.
 
 The viewer reads saved OCR after the visible page settles for 220 ms. When the OCR panel reads a saved page, it also looks ahead by one page. It keeps up to three results in memory, keyed by folder, file, PDF revision and page. Opening a page always rechecks the server. OCR change events discard the affected page. Explicit refresh bypasses previews. Without a preview, the viewer sends the request immediately. It shows the checking message only if the first lookup is still pending after 80 ms. A response within that interval opens the panel with the result.
 
-After the page count becomes available, the viewer checks stored outlines once. Only opening the panel can initiate the fallback to the PDF or bookstore. A stored empty list still means the reader deleted the outline. The viewer prepares up to 150 rows before opening and builds longer lists on demand. Opening the index starts one read before the popup renders. The previous list stays visible during refresh.
+After the page count becomes available, the viewer checks stored outlines once. Only opening the panel can initiate the fallback to the PDF or bookstore. A stored empty list still means the reader deleted the outline. The viewer prepares up to 150 rows before opening and builds longer lists on demand.
 
 Clicking the calendar or selecting the AI or MCP tab starts its GETs before the route renders. Each screen consumes its own request once. Direct links and refresh actions still request current data. The viewer bot receives the history and latest conversation ID in one response. Only the selected conversation requires a second request.
 
@@ -156,7 +156,7 @@ Only the final `{"revision":"…"}` confirms a save. After streaming starts, a f
 | Insert | The new page starts without saved clips, graphics or OCR. References to existing pages follow the moved pages. |
 | Delete | Removes the deleted page's clips, graphics and OCR. Links to the deleted page are disabled. Reading position falls back to the following or last page. |
 
-Insertion and deletion adjust reading position, the table of contents, printed index targets, structured comment references and relative viewer links in Markdown. Absolute viewer links are adjusted for the host that saved the edit. Existing PDF page labels move with surviving pages. Bot citations to surviving pages follow those pages, and citations to deleted or replaced source text lose their navigation targets. Shifted OCR text is immediately available to text search. Semantic indexing refreshes shifted records in the background.
+Insertion and deletion adjust reading position, the table of contents, structured comment references and relative viewer links in Markdown. Absolute viewer links are adjusted for the host that saved the edit. Existing PDF page labels move with surviving pages. Bot citations to surviving pages follow those pages, and citations to deleted or replaced source text lose their navigation targets. Shifted OCR text is immediately available to text search. Semantic indexing refreshes shifted records in the background.
 
 `/api/events` emits a `page-edited` event with the previous revision, new revision, and operation. Page-dependent writes from the viewer carry `X-Pdfit-Page-Revision`. Once a PDF has been edited, an omitted or stale revision returns `409` on these writes.
 

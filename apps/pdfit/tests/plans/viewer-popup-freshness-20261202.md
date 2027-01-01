@@ -6,7 +6,7 @@ Free Docker에 독립 서재와 DB를 연결하고 Chromium에서 같은 PDF를 
 
 | 화면 | 캐시 또는 표시 기준 | 확인할 변경과 복구 경로 |
 | --- | --- | --- |
-| 코멘트, 목차, 찾아보기 | 문서별 저장 데이터와 편집 초안 | 저장·삭제·자동 생성, Bot 편집, 다른 탭, 다시 열기, 포커스 복귀. 초안을 유지하고 늦은 응답으로 새 값을 덮지 않는다. |
+| 코멘트, 목차 | 문서별 저장 데이터와 편집 초안 | 저장·삭제·자동 생성, Bot 편집, 다른 탭, 다시 열기, 포커스 복귀. 초안을 유지하고 늦은 응답으로 새 값을 덮지 않는다. |
 | 문서 검색과 결과 미리보기 | 검색어·문서·탭별 결과, 코멘트·클립·Bot 미리보기 | 검색어를 유지한 채 해당 데이터가 바뀐 경우 한 번 다시 조회한다. 닫기·문서 전환 뒤 이전 응답은 적용하지 않는다. |
 | 클립 목록, 편집, 상세, OCR | 북마크 레코드와 클립 이미지, OCR 상태, 편집 필드 | 생성·정정·삭제·OCR 완료, 페이지 편집, 다른 탭. 편집 중 변경한 필드만 저장하고 삭제된 클립의 편집 창은 닫힌다. |
 | 현재 페이지 OCR, 문서 스캔과 페이지 목록 | 문서·페이지·PDF 버전, 스캔 작업과 완료 페이지 목록 | 개별 인식·교정, 스캔 진행·완료, 다른 탭, SSE 재접속, 포커스 복귀. 대기 중 변경은 후속 조회 한 번으로 확인한다. |
@@ -33,7 +33,7 @@ Free Docker에 독립 서재와 DB를 연결하고 Chromium에서 같은 PDF를 
 
 별도 Free 서재를 만들고 모델 응답을 픽스처로 고정한다. 실제 서버의 도구 목록과 PostgreSQL을 사용한다.
 
-- `get_page_ocr`, `get_book_index`, `list_book_clips`, `get_book_clip`의 결과를 현재 책의 저장값과 대조한다. 이전 PDF의 OCR과 다른 책의 클립은 반환하지 않는다.
+- `get_page_ocr`, `list_book_clips`, `get_book_clip`의 결과를 현재 책의 저장값과 대조한다. 이전 PDF의 OCR과 다른 책의 클립은 반환하지 않는다.
 - `get_pdf_info`, `read_pdf_page_image`, `lookup_yes24_book`은 파일 크기와 표본, 이미지 크기, 전달한 검색어를 확인한다.
 - `search_current_book`, `search_library_book`, `list_related_books`는 현재 문서와 서재의 범위, 이전 PDF 버전, 관련 태그를 확인한다.
-- `add_page_comment`, `edit_book_outline`, `align_outline_pages_from_ocr`, `import_book_index_from_ocr`, `edit_book_index`, `set_book_index_first_page`, `edit_page_ocr`, `scan_page_ocr`는 저장값과 열린 팝업을 대조한다. 충돌·범위 밖 요청·중복 적용도 검사한다.
+- `add_page_comment`, `edit_book_outline`, `align_outline_pages_from_ocr`, `edit_page_ocr`, `scan_page_ocr`는 저장값과 열린 팝업을 대조한다. 충돌·범위 밖 요청·중복 적용도 검사한다.

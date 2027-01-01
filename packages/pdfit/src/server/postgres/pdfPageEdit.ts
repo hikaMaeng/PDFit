@@ -1,7 +1,5 @@
 import type { PoolClient } from 'pg';
-import { randomUUID } from 'node:crypto';
 import { isPdfPageInsertion, mapEditedPage, type PdfPageEditChange } from '../../common/protocol/pdf-page-edit/index.js';
-import { BOOK_INDEX_MAX_PAGE, parseBookIndex, type BookIndexPageMap } from '../../common/protocol/book-index/index.js';
 import type { Annotation, AnnotationPoint } from '../../common/protocol/annotations/index.js';
 import type { BookRecord } from '../../shared/index.js';
 import { titleChoseong } from '../../shared/choseong.js';
@@ -9,14 +7,16 @@ import type { PageEditSource } from '../pdf-page-edit/journal.js';
 import { moveMarkdownPageLinks } from '../pdf-page-edit/markdownLinks.js';
 import { remapPageTranslations } from './pageTranslation.js';
 
-function moveIndexedPages(current: BookIndexPageMap, change: PdfPageEditChange, invalidateReplacement = false): BookIndexPageMap {
-  const updated: BookIndexPageMap = [];
+type BotPageMap = Array<[start: number, offset: number | null]>;
+
+function moveBotPages(current: BotPageMap, change: PdfPageEditChange): BotPageMap {
+  const updated: BotPageMap = [];
   for (let i = 0; i < current.length; i++) {
     const [start, offset] = current[i];
-    const end = current[i + 1]?.[0] ?? BOOK_INDEX_MAX_PAGE + 1;
+    const end = current[i + 1]?.[0] ?? Infinity;
     const cuts = offset === null ? [start] : [start, change.page - offset, change.page + 1 - offset];
     for (const printed of [...new Set(cuts)].filter((cut) => cut >= start && cut < end)) {
-      const target = offset === null || (invalidateReplacement && change.operation === 'replace' && printed + offset === change.page)
+      const target = offset === null || (change.operation === 'replace' && printed + offset === change.page)
         ? null : mapEditedPage(printed + offset, change);
       const nextOffset = target === null ? null : target - printed;
       if (updated.at(-1)?.[1] !== nextOffset) updated.push([printed, nextOffset]);
@@ -38,7 +38,7 @@ async function moveStoredLinks(client: PoolClient, book: BookRecord, change: Pdf
 }
 
 /** Page references in the conversations saved by the removed chat bot. */
-type SavedBotTurn = { answer: string; pageMap?: BookIndexPageMap; addedPages?: Array<{ page: number }> };
+type SavedBotTurn = { answer: string; pageMap?: BotPageMap; addedPages?: Array<{ page: number }> };
 
 async function moveBotReferences(client: PoolClient, book: BookRecord, change: PdfPageEditChange, viewerHost?: string) {
   const key = [book.folder, book.filename];
@@ -52,7 +52,7 @@ async function moveBotReferences(client: PoolClient, book: BookRecord, change: P
     const updated = await Promise.all(turns.map(async (turn) => ({ ...turn,
       answer: await moveMarkdownPageLinks(turn.answer, book, change, viewerHost),
       ...(sameBook && {
-        pageMap: moveIndexedPages(turn.pageMap ?? [[1, 0]], change, true),
+        pageMap: moveBotPages(turn.pageMap ?? [[1, 0]], change),
         addedPages: turn.addedPages?.flatMap((entry) => {
           const page = mapEditedPage(entry.page, change);
           return page === null || (reset && entry.page === change.page) ? [] : [{ ...entry, page }];
@@ -233,10 +233,6 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
       )
       WHERE (folder, filename) = ($1, $2) AND reference_pages IS NOT NULL
     `, [...key, firstShifted, shift, deleted]);
-    const stored = await client.query('SELECT payload FROM book_indexes WHERE (folder, filename) = ($1, $2) FOR UPDATE', key);
-    const index = parseBookIndex(stored.rows[0]?.payload);
-    if (index) await client.query('UPDATE book_indexes SET payload = $3, revision = $4 WHERE (folder, filename) = ($1, $2)',
-      [...key, JSON.stringify({ ...index, pageMap: moveIndexedPages(index.pageMap ?? [[1, index.firstPdfPage - 1]], change) }), randomUUID()]);
     await moveStoredLinks(client, book, change, viewerHost);
   }
   if (reordering || operation === 'replace') await moveBotReferences(client, book, change, viewerHost);

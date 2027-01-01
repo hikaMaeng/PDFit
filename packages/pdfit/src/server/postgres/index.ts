@@ -36,7 +36,6 @@ import { bookstoreLinksSchema, createPostgresBookstoreLinks } from './bookstoreL
 import { ocrRunSchema } from './ocrRuns.js';
 import { createRegistrationScanStore, registrationScanSchema } from './registrationScans.js';
 import { createPostgresPageTranslation, pageTranslationSchema } from './pageTranslation.js';
-import { bookIndexSchema, createPostgresBookIndex } from './bookIndex.js';
 import { bookBotSchema, createPostgresBookBot } from './bookBot.js';
 import type { BookBotStore } from '../book-bot/types.js';
 import { createPostgresLibraryFileOperations, libraryFileOperationsSchema } from './libraryFileOperations.js';
@@ -87,7 +86,6 @@ export class PostgresMetadataStore implements MetadataStore {
   readonly bookstoreLinks: NonNullable<MetadataStore['bookstoreLinks']>;
   readonly bookComments: NonNullable<MetadataStore['bookComments']>;
   readonly pageTranslation: NonNullable<MetadataStore['pageTranslation']>;
-  readonly bookIndex: NonNullable<MetadataStore['bookIndex']>;
   readonly bookBot: BookBotStore;
   readonly libraryFileOperations: LibraryFileOperationStore;
   readonly readerCatalog: ReaderCatalog;
@@ -105,7 +103,6 @@ export class PostgresMetadataStore implements MetadataStore {
     this.bookstoreLinks = createPostgresBookstoreLinks(db);
     this.bookComments = createPostgresBookComments(db);
     this.pageTranslation = createPostgresPageTranslation(db);
-    this.bookIndex = createPostgresBookIndex(db);
     this.bookBot = createPostgresBookBot(db, this);
     this.pageEditJournal = createPdfPageEditJournal(db, bookmarkAssetRoot, (work) => inTransaction(this.db, work));
     this.libraryFileOperations = createPostgresLibraryFileOperations(db, {
@@ -1180,7 +1177,9 @@ export class PostgresMetadataStore implements MetadataStore {
       ${registrationScanSchema}
       ${ocrRunSchema}
       ${pageTranslationSchema}
-      ${bookIndexSchema}
+      DO $$ BEGIN
+        EXECUTE format('DROP TABLE IF EXISTS %I.book_indexes', current_schema());
+      END $$;
       ${bookBotSchema}
       ${libraryFileOperationsSchema}
       ${pdfPageEditSchema}

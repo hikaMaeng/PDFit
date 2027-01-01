@@ -155,15 +155,6 @@ Stored reads and automatic writes have a 5-second request limit. [PDF extraction
 
 The dialog keeps the outline list mounted when closed so the browser retains the scroll position and measured row heights during the viewer session.
 
-## Book index
-
-[`/api/book-index/:folder/:filename[?driveFileId=]`](../src/server/routes/bookIndex.ts#createBookIndexRouter) keeps the index for one library PDF. The [protocol](../src/common/protocol/book-index/index.ts#parseBookIndex) stores printed pages and the PDF page corresponding to printed page 1. The viewer computes each destination as `printedPage + firstPdfPage - 1`. It sends the structured index on save. OCR text is parsed in the browser.
-
-* `GET` returns `{ stored: null }` before the first save or `{ stored: { index, revision } }` afterward.
-* `PUT` accepts `{ index: { firstPdfPage, entries }, expectedRevision }` and returns the stored index and a new revision. Use `null` as the expected revision for the first save. Entries are `{ term, pages }` and an empty list clears the index. Invalid payloads return `400`. An outdated revision or missing book returns `409`. Stores without index persistence return `501`.
-* The [PostgreSQL adapter](../src/server/postgres/bookIndex.ts#createPostgresBookIndex) compares the revision and updates the index in one write. Its foreign key follows file rekeys and removes rows when the book is deleted.
-* **Reset index** confirms the action and saves `{ firstPdfPage: 1, entries: [] }` with the current revision. It clears any page breakpoints. The [popup](../src/front/components/book-index/BookIndexPopup.tsx#BookIndexPopup) remains open and displays the empty index.
-
 ## Book file actions and comments
 
 - `PATCH /api/folders/files/rename` takes `{folder, filename, newName, driveFileId?}` and returns the renamed file metadata. It rejects invalid PDF names with `400` and existing destination names with `409`. The Free store relocates path-keyed metadata in one transaction. [Rename protocol](../src/common/protocol/file-rename/index.ts)

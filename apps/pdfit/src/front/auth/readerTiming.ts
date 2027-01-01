@@ -1,6 +1,6 @@
 // Local, opt-in diagnostics for a real toolbar click. Only timings and the
 // operation name are shown. Never persist the document URL or response body.
-type Kind = 'ocr' | 'index' | 'outline';
+type Kind = 'ocr' | 'outline';
 type Run = { number: number; click: number; dispatch: number; url?: string; start?: number; received?: number; decoded?: number };
 const now = () => performance.now();
 const round = (ms: number) => Math.round(ms * 100) / 100;
@@ -23,7 +23,7 @@ export function readerTiming() {
     const button = e.target instanceof Element && e.target.closest('button[data-testid]');
     if (!button || button.getAttribute('aria-expanded') === 'true') return;
     const test = button.getAttribute('data-testid');
-    const kind = test === 'page-ocr-open' ? 'ocr' : test === 'viewer-index-open' ? 'index' : test === 'viewer-outline-open' ? 'outline' : null;
+    const kind = test === 'page-ocr-open' ? 'ocr' : test === 'viewer-outline-open' ? 'outline' : null;
     if (!kind) return;
     const run: Run = { number: ++serial, click: e.timeStamp, dispatch: now() };
     runs.set(kind, run);
@@ -34,8 +34,7 @@ export function readerTiming() {
       const dialog = document.querySelector('[data-testid="viewer-' + kind + '-open"]')?.getAttribute('aria-controls');
       const result = kind === 'ocr'
         ? document.querySelector('[data-testid="page-ocr-text"],[data-testid="page-ocr-empty"]')
-        : kind === 'outline' ? dialog && document.getElementById(dialog)?.querySelector('[data-testid="pdf-outline-list"],[data-testid="pdf-outline-deleted"]')
-        : dialog && document.getElementById(dialog)?.querySelector('[data-index-loaded="true"]');
+        : dialog && document.getElementById(dialog)?.querySelector('[data-testid="pdf-outline-list"],[data-testid="pdf-outline-deleted"]');
       if (!result) return;
       const tree = document.createTreeWalker(result, NodeFilter.SHOW_TEXT);
       let text = tree.nextNode();
@@ -82,7 +81,7 @@ export function readerTiming() {
     begin(request: Request, headers: Headers) {
       if (request.method !== 'GET') return;
       const path = new URL(request.url).pathname;
-      const kind = path === '/api/ocr/page' ? 'ocr' : path.startsWith('/api/book-index/') ? 'index'
+      const kind = path === '/api/ocr/page' ? 'ocr'
         : /^\/api\/outlines\/[^/]+\/[^/]+\/?$/.test(path) ? 'outline' : null;
       if (!kind) return;
       const run = runs.get(kind);

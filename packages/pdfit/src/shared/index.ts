@@ -195,7 +195,6 @@ export interface MetadataStore {
   setBookOutline?(folder: string, filename: string, entries: import('../common/protocol/outlines/index.js').BookOutlineEntry[], driveFileId?: string, generated?: boolean): Promise<void>;
   initializeBookOutline?(folder: string, filename: string, entries: import('../common/protocol/outlines/index.js').BookOutlineEntry[], driveFileId?: string): Promise<boolean>;
   compareBookOutline?(folder: string, filename: string, expected: import('../common/protocol/outlines/index.js').BookOutlineEntry[], entries: import('../common/protocol/outlines/index.js').BookOutlineEntry[], driveFileId?: string): Promise<boolean>;
-  bookIndex?: import('../common/protocol/book-index/index.js').BookIndexStore;
   purgeFile(folder: string, filename: string): Promise<void>;
   purgeFolder(folder: string): Promise<void>;
   purgeOrphanTags(): Promise<void>;
@@ -232,5 +231,3 @@ export interface BookstoreLinkStore {
   prepare(filename: string): Promise<BookstoreMatches | null>;
   settle(filename: string, matches: BookstoreMatches): Promise<void>;
 }
-
-export { parseBookIndex, type BookIndexStore } from '../common/protocol/book-index/index.js';

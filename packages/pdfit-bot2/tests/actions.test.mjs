@@ -90,23 +90,15 @@ test('catalog action ids are unique and contract validation accepts only declare
   assert.equal(validateActionContext(actionFor('ocr.read'),{folder:'Local',filename:'Another.pdf',page:1},drive),true);
 });
 
-test('index edit retains existing page remapping', async () => {
-  const original = globalThis.window;
-  const requests = [];
-  const index = { firstPdfPage: 5, entries: [], pageMap: [[1, 4], [100, 5]] };
-  globalThis.window = {
-    dispatchEvent: () => true,
-    fetch: async (path, options) => {
-      requests.push({ path, options });
-      return Response.json({ stored: { revision: 'revision1', index } });
-    },
-  };
-  const host = { snapshot: () => context, execute: async () => true };
-  try {
-    const result = await executeBrowserAction(command('index.save', { firstPdfPage: 5, entries: [], expectedRevision: 'revision1' }), context, host, signal);
-    assert.equal(result.status, 'done');
-    assert.deepEqual(JSON.parse(requests[1].options.body).index.pageMap, index.pageMap);
-  } finally { globalThis.window = original; }
+test('reader tools support search and reject retired index commands and panels', () => {
+  for (const action of ['index.read', 'index.save', 'index.reset', 'viewer.index_import', 'viewer.index_filter']) {
+    assert.equal(actionFor(action), undefined);
+  }
+  for (const [action, args] of [['viewer.open', {}], ['viewer.panel', { operation: 'state' }]]) {
+    assert.equal(validateActionArgs(actionFor(action), { ...args, panel: 'index' }), false);
+    assert.equal(validateActionArgs(actionFor(action), { ...args, panel: 'search' }), true);
+  }
+  assert.ok(actionFor('tags.index'));
 });
 
 test('outline matcher fills only unique exact saved OCR evidence and keeps existing links', () => {
