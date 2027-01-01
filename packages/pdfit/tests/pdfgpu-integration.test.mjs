@@ -19,6 +19,41 @@ describe('PDFit pdfgpu artifact integration', () => {
     assert.deepEqual(viewerModeParts('double'), { scrollMode: 'page', viewMode: 'spread' });
   });
 
+  it('waits 100ms for detail on open and after the last page movement', async () => {
+    const entry = fileURLToPath(import.meta.resolve('@pdfgpu/core'));
+    const { ProgressiveRasterScheduler } = await import(pathToFileURL(join(dirname(entry), 'scheduler', 'progressive.js')).href);
+    for (const move of [false, true]) {
+      let now = 0;
+      const requests = [];
+      const scheduler = new ProgressiveRasterScheduler({
+        slots: () => [{ id: 0, role: 'shared', available: true }],
+        has: task => task.kind === 'preview',
+        render: (_, task) => {
+          requests.push([task.pageIndex, now]);
+          return new Promise(() => {});
+        },
+        prefetchRadius: 0,
+      }, { now: () => now, wake: () => () => {} });
+      const view = page => scheduler.update({
+        pageCount: 2, activePage: page, visiblePages: [page],
+        detailTiles: () => [{ kind: 'detail', key: 'tile/' + page, pageIndex: page }],
+      });
+      scheduler.reset();
+      view(0);
+      if (move) {
+        now = 80;
+        scheduler.invalidate();
+        view(1);
+      }
+      now += 99;
+      scheduler.pump();
+      assert.deepEqual(requests, []);
+      now++;
+      scheduler.pump();
+      assert.deepEqual(requests, move ? [[1, 180]] : [[0, 100]]);
+    }
+  });
+
   it('converts PDFium pixels to ImageData without swapping red and blue', async () => {
     // 0.1.9 rendered with FPDF_REVERSE_BYTE_ORDER (R,G,B,x) and then swapped bytes 0 and 2,
     // so red showed as blue. PDFit carried a local 0.1.9-pdfit.1 patch for that; 0.1.10

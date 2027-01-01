@@ -44,13 +44,14 @@ check **Use graphics acceleration when available** in the browser's System
 settings. If the setting is already on, see the
 [Chrome WebGPU troubleshooting guide](https://developer.chrome.com/docs/web-platform/webgpu/troubleshooting-tips).
 
-The [PDFit adapter](../src/front/components/PdfGpuViewer/index.tsx) requests four
-PDFium workers. Core uses two for previews and two for detail, with one render in
-flight per worker. A visible preview is read from cache or requested immediately.
-Detail work starts after 200 ms of viewport stability. After 500 ms, preview
-prefetch resumes in both directions from the current page and skips cached
-pages. The 64 MiB preview budget favors nearby pages and the separate 128 MiB
-detail budget protects visible tiles.
+The [PDFit adapter](../src/front/components/PdfGpuViewer/index.tsx) uses the
+[chunk provider](../src/front/viewer/chunks/index.ts) to render pages locally.
+PDFGPU requests missing visible previews immediately. It waits 100 ms before
+requesting detail tiles on first load and restarts that timer whenever the
+viewport moves. A page must have a preview or a failed preview request, and
+a worker must be free. After 400 ms without a page change, preview prefetch
+returns to both directions. The 64 MiB preview budget favors nearby pages and
+the separate 128 MiB detail budget protects visible tiles.
 
 The Deskew switch in the Image dialog calls `setDeskew` on the active controller. While Deskew is on, PDFGPU asks its preview workers to measure angles for pages that still need a measurement. The controller uses the same angle for detail tiles, capture, [annotation projection](../src/front/annotation/coordinates.ts), and the [bookmark overlay](../src/front/components/PdfGpuViewer/BookmarkOverlayLayer.tsx). Annotation and bookmark coordinates stay in source PDF points.
 
