@@ -82,7 +82,7 @@ export const OcrTextContent = memo(function OcrTextContent({ state, testId, book
       {state.slowHint && state.modelPhase !== 'queued' ? <Typography variant="caption" color="text.secondary">{t('ocrPageSlow')}</Typography> : null}
     </Box> : null}
     {state.status === 'done' ? (state.text
-      ? <ViewerPopupText kind="ocr" bookKey={bookKey} sx={{ p: 1.25, pt: .25, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'action.hover' }}>
+      ? <ViewerPopupText kind="ocr" bookKey={bookKey} hideControls={testId === 'page-ocr'} sx={testId === 'page-ocr' ? {} : { p: 1.25, pt: .25, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'action.hover' }}>
         <Box data-testid={`${testId}-text`} tabIndex={0} sx={{ m: 0, maxHeight,
           overflow: 'auto', overflowWrap: 'anywhere',
           font: 'inherit', fontSize: popupTextFontSize, lineHeight: 1.6, userSelect: 'text' }}><PdfitMarkdown body={state.text} renderImages={testId === 'page-ocr'} wrapCodeBlocks /></Box>

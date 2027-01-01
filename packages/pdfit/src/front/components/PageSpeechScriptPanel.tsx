@@ -8,7 +8,6 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import PlaylistAddIcon from '@mui/icons-material/PlaylistAdd';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
-import { pageSummaryModel } from '../model/pageSummary.js';
 import { pageOcrModel } from '../model/pageOcr.js';
 import { pageSpeechScriptModel as script } from '../model/pageSpeechScript.js';
 import { pageSpeechModel } from '../model/pageSpeech.js';
@@ -27,22 +26,28 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
   const { value, pending, confirming, draft, error } = script;
   const revision = value?.scriptRevision;
   const lines = value?.sentences;
-  if (!lines && !error) return null;
+  if (!lines) return <Box sx={{ alignSelf: 'flex-start', py: 1 }}>
+    <PrepareScriptButton />
+    <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5, maxWidth: '52ch', lineHeight: 1.7 }}>
+      {t(RSC.VIEWER_SPEECH_DESCRIPTION)}
+    </Typography>
+    {error && <DismissibleAlert severity="warning" sx={{ mt: 1 }}>{t(pageSpeechErrors[error])}</DismissibleAlert>}
+  </Box>;
   const editLabel = t(RSC.VIEWER_OCR_SPEECH_SCRIPT_EDIT_BUTTON);
   const deleteLabel = t(RSC.VIEWER_OCR_SPEECH_SCRIPT_DELETE_BUTTON);
   const locked = !!pending || !!draft || confirming;
   return <Box component="section" aria-labelledby="page-speech-script-title" data-testid="page-speech-script"
-    data-source={lines ? script.cached ? 'cache' : 'prepared' : undefined}
-    sx={{ mt: 2, pt: 1, borderTop: 1, borderColor: 'divider', fontSize: '0.875rem' }}>
+    data-source={script.cached ? 'cache' : 'prepared'}
+    sx={{ fontSize: '0.875rem' }}>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: .5 }}>
       <Typography component="h3" id="page-speech-script-title" variant="subtitle2" sx={{ flex: 1 }}>
         {t(RSC.VIEWER_OCR_SPEECH_SCRIPT)}
       </Typography>
-      <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={!lines || locked} onClick={() => {
+      <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={locked} onClick={() => {
         pageOcrModel.resetSpeech();
         script.beginEdit();
       }}><EditOutlinedIcon fontSize="small" /></IconButton>
-      <IconButton size="small" aria-label={deleteLabel} title={deleteLabel} disabled={!lines || locked} onClick={() => {
+      <IconButton size="small" aria-label={deleteLabel} title={deleteLabel} disabled={locked} onClick={() => {
         pageOcrModel.resetSpeech();
         script.confirmDelete();
       }}><DeleteOutlineIcon fontSize="small" /></IconButton>
@@ -63,13 +68,12 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
   </Box>;
 });
 
-type LineProps = { summary?: boolean; id?: string; revision?: string | null; index: number };
+type LineProps = { id?: string; revision?: string | null; index: number };
 
 // Select primitive snapshots so moving playback updates only the affected rows.
-function useSpeechLine({ id, revision, index, summary }: LineProps) {
-  const model = summary ? pageSummaryModel : script;
-  const readCache = () => model.audioReady(id);
-  const cached = useSyncExternalStore(model.subscribe, readCache, readCache);
+function useSpeechLine({ id, revision, index }: LineProps) {
+  const readCache = () => script.audioReady(id);
+  const cached = useSyncExternalStore(script.subscribe, readCache, readCache);
   const readRequested = () => !cached && pageSpeechModel.getLine(revision, index).synthesis === 'requested';
   const readPlayback = () => pageSpeechModel.getLine(revision, index).playback;
   const requested = useSyncExternalStore(pageSpeechModel.subscribeLines, readRequested, readRequested);
@@ -86,7 +90,7 @@ function PrepareScriptButton() {
   const pending = useSyncExternalStore(script.subscribe, () => script.pending, () => script.pending);
   const label = t(RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATE_BUTTON);
   const busy = !awaitingScript && (pending === 'loading' || pending === 'generating');
-  return <Button size="small" aria-label={label} disabled={awaitingScript || !!pending}
+  return <Button variant="contained" aria-label={label} disabled={awaitingScript || !!pending}
     onClick={pageOcrModel.generateSpeechScript} sx={{ textTransform: 'none', overflowWrap: 'anywhere' }}>
     {busy ? <Box component="span" role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
       <CircularProgress size={14} aria-hidden="true" />
@@ -95,16 +99,14 @@ function PrepareScriptButton() {
   </Button>;
 }
 
-export const PageSpeechProgressBoxes = memo(function PageSpeechProgressBoxes({ onPage, summary }: Navigation & { summary?: boolean }) {
-  const model = summary ? pageSummaryModel : script;
-  useSyncExternalStore(model.subscribe, model.getPanelVersion, model.getPanelVersion);
-  const { sentences, lineIds, scriptRevision } = model.value ?? {};
-  if (!sentences) return summary ? null : <PrepareScriptButton />;
-  if (!sentences.length) return null;
+export const PageSpeechProgressBoxes = memo(function PageSpeechProgressBoxes({ onPage }: Navigation) {
+  useSyncExternalStore(script.subscribe, script.getPanelVersion, script.getPanelVersion);
+  const { sentences, lineIds, scriptRevision } = script.value ?? {};
+  if (!sentences?.length) return null;
   return <Box sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0,
     columnGap: `min(2px, calc(20% / ${sentences.length}))` }}>
     {sentences.map((_, index) => <SpeechProgress key={lineIds?.[index] ?? index}
-      id={lineIds?.[index]} revision={scriptRevision} index={index} onPage={onPage} summary={summary} locked={model.locked} />)}
+      id={lineIds?.[index]} revision={scriptRevision} index={index} onPage={onPage} locked={script.locked} />)}
   </Box>;
 });
 

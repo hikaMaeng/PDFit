@@ -92,7 +92,7 @@ test('prompt separates full inputs and long answers use spoken sentences', async
   assert.throws(() => summarySentences('  \n '));
 });
 
-test('switching tabs aborts script generation and summary playback before audio opens without starting scans or lookahead', async t => {
+test('switching to summary cancels script generation and never starts playback, scans or lookahead', async t => {
   const context = 'c'.repeat(64);
   const summary = { context, scriptRevision: randomUUID(), sentences: ['Saved.'], lineIds: [randomUUID()] };
   const calls = [];
@@ -108,6 +108,8 @@ test('switching tabs aborts script generation and summary playback before audio 
   });
   pageOcrModel.open(page.folder, page.filename, 2, 3);
   await tick();
+  pageOcrModel.selectTab('speech');
+  await tick();
   const manual = pageOcrModel.generateSpeechScript();
   pageOcrModel.readAloud();
   const request = calls.at(-1);
@@ -117,18 +119,15 @@ test('switching tabs aborts script generation and summary playback before audio 
   await tick();
   assert.equal(request.signal.aborted, true);
   assert.equal(pageSpeechModel.state.status, 'idle');
-  assert.equal(pageSummaryModel.playable, true);
+  assert.equal(pageSummaryModel.editable, true);
   const start = calls.length;
   pageOcrModel.generateSpeechScript();
   pageOcrModel.scanPage();
   pageOcrModel.readAloud(() => assert.fail('no advance'));
-  const playback = calls.at(-1);
-  assert.match(playback.url, /\/summary\/audio$/);
-  assert.equal(JSON.parse(playback.body).expectedScriptRevision, summary.scriptRevision);
-  assert.equal(calls.length, start + 1);
+  assert.equal(calls.length, start);
+  assert.equal(pageSpeechModel.state.status, 'idle');
   pageOcrModel.selectTab('ocr');
   await tick();
-  assert.equal(playback.signal.aborted, true);
   assert.equal(pageSpeechModel.state.status, 'idle');
   assert.equal(pageSummaryModel.value, undefined);
 });
@@ -141,170 +140,27 @@ test('summary translations cover all twelve locales and preserve missing page nu
   }
 });
 
-async function continuousFixture(t, intercept = () => undefined, count = 4) {
-  const previous = globalThis.Audio;
-  const audio = [], requests = [], visited = [];
-  globalThis.Audio = class {
-    constructor() { audio.push(this); }
-    async play() { this.paused = false; }
-    pause() { this.paused = true; }
-    removeAttribute() {}
-    load() {}
-    end() { this.ended = true; this.onended(); }
-  };
-  t.after(() => {
-    pageOcrModel.close();
-    if (previous) globalThis.Audio = previous;
-    else delete globalThis.Audio;
-  });
+test('moving through saved summaries only requests the selected pages and keeps editing available', async t => {
   const context = 'd'.repeat(64);
-  const summary = text => ({ context, scriptRevision: randomUUID(), sentences: [text], lineIds: [randomUUID()] });
-  const saved = [summary('First.')];
-  const stream = (...events) => new Response([...events, { type: 'done' }]
-    .map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''), { headers: { 'Content-Type': 'text/event-stream' } });
-  t.mock.method(globalThis, 'fetch', async (url, { body, signal }) => {
-    if (!body) return Response.json(null);
-    const input = JSON.parse(body);
-    const index = input.pageIndex;
-    const path = url.split('/summary').at(-1);
-    requests.push({ path, index, signal, input });
-    const override = await intercept(requests.at(-1));
-    if (override) return override;
-    if (path === '/status') return Response.json({ context, summary: saved[index] ?? null, missing: index === 2 ? [4] : [] });
-    if (path === '') {
-      saved[index] = summary('Generated.');
-      return stream();
-    }
-    if (path === '/audio') return stream({ type: 'progress', index: 0, state: 'received' },
-      { type: 'audio', data: 'QUJD' }, { type: 'chunk' });
-    throw new Error(url);
+  const requests = [];
+  t.after(pageOcrModel.close);
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    if (!body) return new Response(null, { status: 204 });
+    const { pageIndex } = JSON.parse(body);
+    requests.push([url.split('/summary').at(-1), pageIndex]);
+    return Response.json({ context, missing: [], summary: {
+      context, scriptRevision: randomUUID(), sentences: ['Page ' + pageIndex], lineIds: [randomUUID()],
+    } });
   });
-  pageOcrModel.open(page.folder, page.filename, 1, count);
+  pageOcrModel.open(page.folder, page.filename, 1, 4);
   pageOcrModel.selectTab('summary');
   await tick();
-  return { saved, summary, audio, requests, visited, read: id => pageOcrModel.readAloud(n => visited.push(n), id) };
-}
-
-test('summary narration generates one page ahead, promotes audio once and stops at missing OCR', async t => {
-  const { audio, requests, saved, visited, read } = await continuousFixture(t);
-  read();
+  pageOcrModel.move(1);
   await tick();
-  assert.equal(pageSpeechModel.state.status, 'playing');
-  assert.deepEqual(requests.map(r => [r.index, r.path]),
-    [[0, '/status'], [0, '/audio'], [1, '/status'], [1, ''], [1, '/status'], [1, '/audio']]);
-  assert.equal(requests[3].input.expected, null);
-  assert.equal(requests[5].input.expectedScriptRevision, saved[1].scriptRevision);
-  assert.equal(audio[1].paused, undefined);
-  pageSpeechModel.pause();
-  read();
-  await tick();
-  audio[0].end();
-  await tick();
-  assert.deepEqual(visited, [2]);
-  assert.equal(pageSummaryModel.audioReady(saved[1].lineIds[0]), true);
-  assert.equal(audio[1].paused, false);
-  assert.equal(pageSpeechModel.state.status, 'playing');
-  audio[1].end();
-  await tick();
-  assert.deepEqual(visited, [2, 3]);
-  assert.deepEqual(pageSummaryModel.status.missing, [4]);
-  assert.equal(pageSpeechModel.state.status, 'idle');
-  assert.deepEqual(requests.slice(6).map(r => [r.index, r.path]), [[2, '/status']]);
-});
-
-test('line playback keeps the edited next summary and finishes on the last page', async t => {
-  const { audio, requests, saved, summary, visited, read } = await continuousFixture(t, undefined, 2);
-  saved[1] = summary('Edited.');
-  read(saved[0].lineIds[0]);
-  await tick();
-  assert.equal(requests[1].input.fromLine.id, saved[0].lineIds[0]);
-  audio[0].end();
-  await tick();
-  assert.equal(pageSummaryModel.value.sentences[0], 'Edited.');
-  audio[1].end();
-  await tick();
-  assert.deepEqual(visited, [2]);
-  assert.equal(pageSpeechModel.state.status, 'ready');
-  assert.deepEqual(requests.map(r => r.path), ['/status', '/audio', '/status', '/audio']);
-});
-
-for (const action of ['stop', 'tab', 'close', 'move', 'wait']) {
-  test('late next summary after playback ends: ' + action, async t => {
-    const gate = Promise.withResolvers();
-    const { audio, requests, visited, read } = await continuousFixture(t, r => r.path === '' ? gate.promise : undefined);
-    read();
-    await tick();
-    const pending = requests.at(-1);
-    assert.equal(pending.path, '');
-    audio[0].end();
-    assert.equal(pageSpeechModel.state.status, 'preparing');
-    if (action === 'stop') pageOcrModel.stopSpeech();
-    if (action === 'tab') pageOcrModel.selectTab('ocr');
-    if (action === 'close') pageOcrModel.close();
-    if (action === 'move') pageOcrModel.move(2);
-    gate.resolve();
-    await tick();
-    assert.equal(pending.signal.aborted, action !== 'wait');
-    assert.deepEqual(visited, action === 'wait' ? [2] : []);
-    assert.equal(requests.filter(r => r.path === '/audio').length, action === 'wait' ? 2 : 1);
-  });
-}
-
-test('next audio waits for current audio and switching tabs aborts the prefetch', async t => {
-  const gate = Promise.withResolvers();
-  const { requests, read } = await continuousFixture(t, r => {
-    if (r.path !== '/audio') return;
-    if (r.index) return new Promise(resolve => r.signal.addEventListener('abort', () => resolve(Response.error())));
-    return new Response(new ReadableStream({ async start(controller) {
-      await gate.promise;
-      controller.enqueue(new TextEncoder().encode('data: {"type":"audio","data":"QUJD"}\n\ndata: {"type":"chunk"}\n\ndata: {"type":"done"}\n\n'));
-      controller.close();
-    } }), { headers: { 'Content-Type': 'text/event-stream' } });
-  });
-  read();
-  await tick();
-  assert.deepEqual(requests.map(r => r.path), ['/status', '/audio', '/status', '', '/status']);
-  gate.resolve();
-  await tick();
-  const pending = requests.at(-1);
-  assert.equal(pending.path, '/audio');
-  assert.equal(pending.index, 1);
-  pageOcrModel.selectTab('ocr');
-  assert.equal(pending.signal.aborted, true);
-});
-
-test('a change to the next page’s neighbor discards its prepared audio without stopping the current page', async t => {
-  let missing = false;
-  const { audio, requests, visited, read } = await continuousFixture(t, r =>
-    missing && r.index === 1 && r.path === '/status'
-      ? Response.json({ context: 'a'.repeat(64), missing: [3], summary: null }) : undefined);
-  read();
-  await tick();
-  const prefetched = requests.at(-1);
-  assert.equal(prefetched.path, '/audio');
-  missing = true;
-  pageOcrModel.invalidate({ ...page, pageIndex: 2, revision: null, scan: false });
-  assert.equal(prefetched.signal.aborted, true);
-  assert.equal(pageSpeechModel.state.status, 'playing');
-  audio[0].end();
-  await tick();
-  assert.deepEqual(visited, [2]);
-  assert.deepEqual(pageSummaryModel.status.missing, [3]);
-  assert.equal(pageSpeechModel.state.status, 'idle');
-});
-
-test('a generation failure leaves the next page available for manual retry', async t => {
-  const { audio, requests, visited, read } = await continuousFixture(t, r =>
-    r.path === '' ? Response.json({ code: 'llm_unavailable' }, { status: 503 }) : undefined);
-  read();
-  await tick();
-  assert.equal(pageSummaryModel.error, undefined);
-  audio[0].end();
-  await tick();
-  assert.deepEqual(visited, [2]);
-  assert.equal(pageSummaryModel.error, 'llm_unavailable');
-  assert.deepEqual(pageSummaryModel.status.missing, []);
-  assert.equal(requests.filter(r => r.path === '/audio').length, 1);
+  pageSummaryModel.edit();
+  assert.equal(pageSummaryModel.draft, 'Page 1');
+  pageOcrModel.readAloud();
+  assert.deepEqual(requests, [['/status', 0], ['/status', 1]]);
   assert.equal(pageSpeechModel.state.status, 'idle');
 });
 

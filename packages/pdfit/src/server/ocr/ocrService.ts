@@ -119,6 +119,7 @@ export interface OcrService {
   publishPageEdit(book: PageEditBook, current: PageEditSource): Promise<void>;
   definition: PeriodicTaskDefinition<PageTextOcrPayload, PageTextWorkerResult>;
   scan?: OcrScanService;
+  hasVisionServer(): Promise<boolean>;
   registrations?: ReturnType<typeof createRegistrationScans>;
   listScanPages(folder: string, filename: string, mode?: 'display'): Promise<OcrScanPages>;
   bookmarkModelPhase(id: string): AiModelProgress | undefined;
@@ -657,6 +658,21 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     return latest && (latest.edited || result.cached)
       ? { ...pageResult(latest, document.stamp, true, Date.now()), durationMs: result.durationMs } : result;
   }
+  async function listBlankPages(document: OcrDocument, pages: number[], mode?: 'display') {
+    if (catalog) return catalog.blankPages(document);
+    const indexed = new Set(pages);
+    const candidates = (await listCachedPageIndices(document, mode)).filter((page) => !indexed.has(page));
+    const blankPages: number[] = [];
+    // Blank results are kept in the OCR cache without a search index row.
+    for (let i = 0; i < candidates.length; i += 32) {
+      const records = await Promise.all(candidates.slice(i, i + 32).map((page) => cachedPage(document, page)));
+      for (const record of records) {
+        if (record?.source === 'blank') blankPages.push(record.pageIndex);
+      }
+    }
+    return blankPages.sort((a, b) => a - b);
+  }
+
   const dispatcher = pageSearchIndex && queryIndexedPages ? createOcrScan({
     memoryCache: options.memoryCache,
     resolveDocument,
@@ -671,6 +687,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       await catalog?.saveCount(document, document.stamp, result.pageCount);
       return result.pageCount;
     },
+    listBlankPages,
     listIndexedPages: ({ folder, filename, stamp }, pageIndex) => queryIndexedPages(folder, filename, stamp, pageIndex),
     async recognizePage(document, pageIndex, trace, signal, automatic) {
       const result = await readPage(document, pageIndex, true, trace, signal, undefined, false, automatic);
@@ -778,6 +795,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     },
     definition,
     scan,
+    hasVisionServer: async () => !!await resolveVision(),
     registrations,
     async listScanPages(folder, filename, mode) {
       const document = await resolveDocument(folder, filename);
@@ -792,17 +810,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         }
         return result;
       }
-      const indexed = new Set(pages);
-      const candidates = (await listCachedPageIndices(document, mode)).filter((page) => !indexed.has(page));
-      const blankPages: number[] = [];
-      // Blank results are kept in the OCR cache without a search index row.
-      for (let i = 0; i < candidates.length; i += 32) {
-        const records = await Promise.all(candidates.slice(i, i + 32).map((page) => cachedPage(document, page)));
-        for (const record of records) {
-          if (record?.source === 'blank') blankPages.push(record.pageIndex);
-        }
-      }
-      return { pages, blankPages: blankPages.sort((a, b) => a - b) };
+      return { pages, blankPages: await listBlankPages(document, pages, mode) };
     },
     bookmarkModelPhase: (id) => bookmarkModelPhases.get(id) ?? undefined,
     async enqueueBookmark(bookmark) {

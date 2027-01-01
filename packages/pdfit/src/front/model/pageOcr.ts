@@ -1,4 +1,4 @@
-import { deletePageText, getCachedPageText, OcrSaveConflictError, recognizePageText, writePageOcr } from '../api/ocr.js';
+import { deletePageText, getCachedPageText, getOcrConfiguration, loadPageTextLayer, OcrSaveConflictError, recognizePageText, writePageOcr } from '../api/ocr.js';
 import { fetchPageSpeechScript } from '../api/pageSpeech.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import type { PdfPageEditChange } from '../../common/protocol/pdf-page-edit/index.js';
@@ -7,16 +7,16 @@ import type { PageOcrChange } from '../../common/protocol/ocr/change.js';
 import type { PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
 import { refreshExistingOcrScan } from './ocrScanModel.js';
 import { pageTranslationModel } from './page-translation/index.js';
-import { pageSummaryModel, type PreparedSummary } from './pageSummary.js';
+import { pageSummaryModel } from './pageSummary.js';
 import { pageSpeechModel } from './pageSpeech.js';
 import { PageOcrPreview } from './pageOcrPreview.js';
 import { pageSpeechScriptModel } from './pageSpeechScript.js';
 
-type PageTab = 'ocr' | 'summary' | 'translation';
+type PageTab = 'ocr' | 'speech' | 'summary' | 'translation';
 
 type PageOcrState =
   | { status: 'checking' }
-  | { status: 'unscanned'; markError?: boolean }
+  | { status: 'unscanned'; configured?: boolean; markError?: boolean }
   | { status: 'marking-blank' }
   | { status: 'pending'; slowHint: boolean; modelPhase?: AiModelProgress }
   | { status: 'ready'; result: PageOcrResult; deletePrompt?: boolean; deleting?: boolean; deleteError?: boolean; markError?: boolean }
@@ -55,7 +55,7 @@ class PageOcrModel {
     return () => this.listeners.delete(listener);
   };
 
-  private publish(state: PageOcrState, keepSpeech = false, prepared?: PreparedSummary) {
+  private publish(state: PageOcrState, keepSpeech = false) {
     if (!keepSpeech && this.state.status === 'ready' && (state.status !== 'ready' || this.state.result !== state.result)) {
       this.cancelSpeechLookahead();
       pageSpeechModel.reset();
@@ -67,8 +67,8 @@ class PageOcrModel {
     const summary = this.tab === 'summary';
     pageSummaryModel.show(summary && target ? {
       folder: target.folder, filename: target.filename, pageIndex: target.page - 1, fileRevision: target.revision,
-    } : undefined, prepared);
-    const revision = this.tab === 'ocr' && state.status === 'ready' && state.result.text.trim() ? state.result.revision : undefined;
+    } : undefined);
+    const revision = this.tab === 'speech' && state.status === 'ready' && state.result.text.trim() ? state.result.revision : undefined;
     pageSpeechScriptModel.show(target && revision ? {
       folder: target.folder, filename: target.filename, pageIndex: target.page - 1, revision,
     } : undefined, target?.revision);
@@ -150,7 +150,7 @@ class PageOcrModel {
   };
 
   move(offset: number) {
-    if (!this.target || !offset || pageSummaryModel.locked || this.state.status === 'editing' || this.state.status === 'marking-blank') return;
+    if (!this.target || !offset || pageSpeechScriptModel.locked || pageSummaryModel.locked || this.state.status === 'editing' || this.state.status === 'marking-blank') return;
     const page = this.target.page + offset;
     if (page < 1 || page > this.target.pageCount) return;
     this.continuingSpeech = false;
@@ -173,6 +173,7 @@ class PageOcrModel {
     const target = this.target;
     if ((!this.autoFollow && this.tab !== 'translation') || !target || target.folder !== book.folder || target.filename !== book.filename) return;
     if (page < 1 || page > target.pageCount) return;
+    if (pageSpeechScriptModel.locked) return;
     if (pageSummaryModel.locked || this.state.status === 'editing' || this.state.status === 'marking-blank' ||
       (this.state.status === 'ready' && this.state.deleting)) {
       this.deferredViewerPage = page;
@@ -180,7 +181,7 @@ class PageOcrModel {
     }
     if (page === target.page) return;
     const playback = pageSpeechModel.state.status;
-    this.continuingSpeech ||= this.tab === 'ocr' && (playback === 'playing' || playback === 'preparing');
+    this.continuingSpeech ||= this.tab === 'speech' && (playback === 'playing' || playback === 'preparing');
     this.showPage(target, page);
   }
 
@@ -213,7 +214,6 @@ class PageOcrModel {
   };
 
   private cancelSpeechLookahead() {
-    pageSummaryModel.cancelNext();
     this.speechRun?.next?.controller.abort();
     this.speechRun = undefined;
     pageSpeechModel.cancelPrefetch();
@@ -230,8 +230,9 @@ class PageOcrModel {
     const { target } = this;
     if (!target || target.folder !== change.folder || target.filename !== change.filename) return;
     const page = change.pageIndex + 1;
+    if (target.page === page && change.revision === null && this.state.status === 'unscanned' &&
+      this.state.configured === undefined) return;
     if (this.tab === 'summary' && Math.abs(target.page - page) <= 1) void pageSummaryModel.refresh();
-    if (this.tab === 'summary' && page === target.page + 2) pageSummaryModel.refreshNext();
     const run = this.speechRun;
     const prefetched = run?.next?.candidate;
     if (run && prefetched?.page === page && prefetched.input.revision !== change.revision) {
@@ -253,7 +254,7 @@ class PageOcrModel {
   }
 
   refresh = () => {
-    if (this.tab !== 'ocr') return;
+    if (this.tab !== 'ocr' && this.tab !== 'speech') return;
     if (!this.target || this.lookup || this.scans.has(this.target.page) || this.state.status === 'marking-blank') return;
     if (this.state.status === 'editing' || (this.state.status === 'ready' && this.state.deleting)) {
       this.changedRevision ??= this.state.result.revision;
@@ -265,28 +266,19 @@ class PageOcrModel {
   checkPage = () => {
     if (this.tab === 'translation' && this.target) return pageTranslationModel.refresh(this.target);
     if (this.tab === 'summary') return pageSummaryModel.refresh();
+    if (this.tab === 'speech' && this.state.status === 'ready') return pageSpeechScriptModel.refresh();
     if (!this.lookup && this.state.status !== 'pending' && this.state.status !== 'marking-blank') return this.loadPage(false);
   };
 
   generateSpeechScript = () => {
-    if (this.tab !== 'ocr' || pageSpeechModel.getAwaitingScript()) return;
+    if (this.tab !== 'speech' || pageSpeechModel.getAwaitingScript()) return;
     if (pageSpeechModel.state.status === 'failed') this.resetSpeech();
     return pageSpeechScriptModel.generate();
   };
 
   readAloud = (navigate?: (page: number) => void, lineId?: string) => {
     const { target, state } = this;
-    if (this.tab === 'summary') {
-      if (!target || !navigate || target.page >= target.pageCount) return pageSummaryModel.read(lineId);
-      const page = target.page + 1;
-      return pageSummaryModel.read(lineId, prepared => {
-        if (!prepared.status?.summary || prepared.status.missing.length) pageSpeechModel.reset();
-        target.page = page;
-        this.publish({ status: 'checking' }, true, prepared);
-        navigate(page);
-        if (pageSummaryModel.playable) this.readAloud(navigate);
-      });
-    }
+    if (this.tab !== 'speech') return;
     if (!target || this.changedRevision !== undefined || pageSpeechScriptModel.locked || state.status !== 'ready' || state.deletePrompt || state.deleting ||
       !state.result.revision || !state.result.text.trim()) return;
     const { folder, filename, page, revision } = target;
@@ -377,7 +369,7 @@ class PageOcrModel {
   }
 
   private completePageLoad(state: Extract<PageOcrState, { status: 'ready' | 'unscanned' | 'failed' }>) {
-    if (this.continuingSpeech && state.status === 'unscanned') {
+    if (this.continuingSpeech && state.status === 'unscanned' && state.configured) {
       this.publish(state);
       this.scanPage();
       return;
@@ -389,7 +381,7 @@ class PageOcrModel {
   }
 
   private loadPage(background: boolean, showPreview = false) {
-    if (this.tab !== 'ocr') {
+    if (this.tab !== 'ocr' && this.tab !== 'speech') {
       if (this.tab === 'translation' && this.target) {
         const { folder, filename, page, pageCount, revision } = this.target;
         pageTranslationModel.open({ folder, filename }, page, pageCount, revision);
@@ -414,7 +406,18 @@ class PageOcrModel {
     const preview = showPreview && !this.continuingSpeech && this.preview.read(this.target);
     this.preview.forget(this.target, page);
     if (!background) this.publish(preview ? { status: 'ready', result: preview } : { status: 'checking' });
-    return getCachedPageText(folder, filename, page - 1, controller.signal, revision).then(
+    let configured: boolean | undefined;
+    const lookup = async () => {
+      const args = [folder, filename, page - 1, controller.signal, revision] as const;
+      const cached = await getCachedPageText(...args);
+      if (cached || controller.signal.aborted || this.changedRevision !== undefined) return cached;
+      const parsed = await loadPageTextLayer(...args);
+      if (!parsed && !controller.signal.aborted && this.changedRevision === undefined) {
+        configured = (await getOcrConfiguration(controller.signal)).configured;
+      }
+      return parsed;
+    };
+    return lookup().then(
       (result) => {
         if (controller.signal.aborted) return;
         this.lookup = undefined;
@@ -430,8 +433,8 @@ class PageOcrModel {
         const state = this.state;
         if (!this.continuingSpeech && result && state.status === 'ready' && state.result.revision === result.revision
           && state.result.source === result.source && state.result.text === result.text) return;
-        if (!result && state.status === 'unscanned') return;
-        this.completePageLoad(result ? { status: 'ready', result } : { status: 'unscanned' });
+        if (!result && state.status === 'unscanned' && state.configured === configured) return;
+        this.completePageLoad(result ? { status: 'ready', result } : { status: 'unscanned', configured });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
@@ -562,7 +565,7 @@ class PageOcrModel {
   }
 
   scanPage = () => {
-    if (this.tab !== 'ocr') return;
+    if (this.tab !== 'ocr' && this.tab !== 'speech') return;
     if (!this.target || this.state.status === 'checking' || this.state.status === 'pending' || this.state.status === 'editing' || this.state.status === 'marking-blank') return;
     const { folder, filename, page, revision } = this.target;
     this.lookup?.abort();
@@ -572,7 +575,7 @@ class PageOcrModel {
     this.changedRevision = undefined;
     this.scans.set(page, scan);
     this.publish({ status: 'pending', slowHint: false });
-    const showingScan = () => this.tab === 'ocr' && this.target?.page === page;
+    const showingScan = () => (this.tab === 'ocr' || this.tab === 'speech') && this.target?.page === page;
     const slow = setTimeout(() => {
       scan.slowHint = true;
       if (showingScan()) this.publish({ status: 'pending', slowHint: true, modelPhase: scan.modelPhase });
@@ -583,7 +586,6 @@ class PageOcrModel {
       if (controller.signal.aborted) return;
       this.scans.delete(page);
       if (this.tab === 'summary' && this.target && Math.abs(this.target.page - page) <= 1) void pageSummaryModel.refresh();
-      if (this.tab === 'summary' && this.target && page === this.target.page + 2) pageSummaryModel.refreshNext();
       if (!showingScan()) return;
       if (scan.changedRevision !== undefined && (state.status !== 'ready' || state.result.revision !== scan.changedRevision)) {
         this.changedRevision = scan.changedRevision;

@@ -32,6 +32,10 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
     edits ? edits.write(book, req.get(PDF_PAGE_REVISION_HEADER), work) : work();
   const scan = ocr.scan;
   // see packages/pdfit/docs/api.md#document-scan
+  router.get('/scan/config', async (_req, res, next) => {
+    try { res.set('Cache-Control', 'no-store').json({ configured: await ocr.hasVisionServer() }); }
+    catch (error) { next(error); }
+  });
   if (scan) {
     router.get('/scan', async (req, res, next) => {
       const book = scanBook(req.query);
@@ -53,13 +57,20 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
     router.post('/scan', async (req, res, next) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const book = scanBook(body);
-      const startPage = body.startPage;
+      const { startPage, priorityPage } = body;
+      if (priorityPage !== undefined && (startPage !== 1 || typeof priorityPage !== 'number' ||
+        !Number.isSafeInteger(priorityPage) || priorityPage < 1)) {
+        res.status(400).json({ error: 'A full scan requires a valid priority page.' });
+        return;
+      }
       if (!book || typeof startPage !== 'number' || !Number.isSafeInteger(startPage) || startPage < 1) {
         res.status(400).json({ error: 'A PDF folder, filename and 1-based start page are required.' });
         return;
       }
       try {
-        const job = await write(req, book, async () => scan.start(book.folder, book.filename, startPage));
+        const job = await write(req, book, async () => priorityPage === undefined
+          ? scan.start(book.folder, book.filename, startPage)
+          : scan.startMissing(book.folder, book.filename, priorityPage));
         res.status(202).json({ job });
       } catch (error) { if (!sendPageRevisionError(res, error)) next(error); }
     });

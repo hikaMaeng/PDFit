@@ -232,6 +232,9 @@ test('auto-follow coalesces viewer moves, keeps a draft and only reads the lates
   replyPage(requests.shift(), 0);
   await settle();
 
+  pageOcrModel.selectTab('speech');
+  replyPage(requests.shift(), 0);
+  await settle();
   pageOcrModel.readAloud();
   const firstSpeech = requests.shift();
   assert.equal(body(firstSpeech).pageIndex, 0);
@@ -257,6 +260,10 @@ test('auto-follow coalesces viewer moves, keeps a draft and only reads the lates
   assert.equal(latestSpeech.options.signal.aborted, true);
   pageOcrModel.stopContinuingSpeech();
   requests.shift().reply(new Response(null, { status: 204 }));
+  await settle();
+  requests.shift().reply(new Response(null, { status: 204 }));
+  await settle();
+  requests.shift().reply(Response.json({ configured: true }));
   await settle();
   assert.equal(pageOcrModel.state.status, 'unscanned');
   assert.equal(requests.length, 0);
@@ -1529,7 +1536,10 @@ test('bookmark and OCR routes: create queues OCR, retry, page endpoint validatio
   };
   let scans = 0;
   const result = (pageIndex, cached) => ({ text: 'T', source: 'text-layer', cached, pageIndex, pageCount: 5, durationMs: 1 });
+  const starts = [];
   const page = {
+    hasVisionServer: async () => true,
+    scan: { startMissing: async (...args) => { starts.push(args); return { id: 'priority' }; } },
     getCachedPage: async (folder, filename, pageIndex) => pageIndex === 4 ? result(pageIndex, true) : null,
     loadPageTextLayer: async (folder, filename, pageIndex, lock) => lock(async () => pageIndex === 4 ? result(pageIndex, false) : null),
     recognizePage: async (folder, filename, pageIndex) => {
@@ -1565,6 +1575,16 @@ test('bookmark and OCR routes: create queues OCR, retry, page endpoint validatio
 
     const get = (pageIndex, revision) => fetch(`${origin}/api/ocr/page?folder=A&filename=book.pdf&pageIndex=${pageIndex}`,
       revision ? { headers: { [PDF_PAGE_REVISION_HEADER]: revision } } : undefined);
+    const config = await fetch(origin + '/api/ocr/scan/config');
+    assert.deepEqual(await config.json(), { configured: true });
+    assert.equal(config.headers.get('cache-control'), 'no-store');
+    const full = { folder: 'A', filename: 'book.pdf', startPage: 1, priorityPage: 4 };
+    for (const change of [{ startPage: 2 }, { priorityPage: 0 }, { priorityPage: 2.5 }]) {
+      assert.equal((await post('/api/ocr/scan', { ...full, ...change })).status, 400);
+    }
+    const scheduled = await post('/api/ocr/scan', full, 'current');
+    assert.equal(scheduled.status, 202);
+    assert.deepEqual(starts, [['A', 'book.pdf', 4]]);
     const cachedResponse = await get(4);
     assert.equal(cachedResponse.status, 200);
     assert.deepEqual(await cachedResponse.json(), result(4, true));
@@ -1699,3 +1719,40 @@ test('text-layer response distinguishes a volume cooldown from a missing book', 
   assert.equal(response.headers.get('Retry-After'), String(LIBRARY_VOLUME_COOLDOWN_MS / 1000));
   assert.equal((await response.json()).code, 'LIBRARY_OFFLINE');
 });
+
+test('scan all dispatches the popup page first, skipping saved pages on both sides', async () => {
+  const calls = [];
+  const scan = createOcrScan({
+    resolveDocument: async () => ({ stamp: '1-1' }),
+    prepare: async () => 7, concurrency: async () => 4, log() {},
+    assertCurrent: async () => {},
+    listIndexedPages: async (_, index) => index === undefined ? [0, 4] : [],
+    listBlankPages: async () => [5],
+    recognizePage: async (_, index) => { calls.push(index + 1); },
+  });
+  const job = scan.startMissing('A', 'a.pdf', 4);
+  const result = await scan.waitForJob('A', 'a.pdf', job.id);
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(calls, [4, 2, 3, 7]);
+});
+
+for (const configured of [true, false]) {
+  test('popup tries the text layer before offering OCR, configured=' + configured, async t => {
+    const calls = [];
+    t.after(pageOcrModel.close);
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+      calls.push(url.split('?')[0]);
+      if (url.endsWith('/config')) return Response.json({ configured });
+      if (!options.body || JSON.parse(options.body).pageIndex === 1) return new Response(null, { status: 204 });
+      return Response.json({ text: 'Parsed.', revision: testRevision('parsed'), pageIndex: 0, source: 'text-layer',
+        cached: false, durationMs: 1, pageCount: 2 });
+    });
+    pageOcrModel.open('A', 'a.pdf', 1, 2);
+    await settle();
+    assert.equal(pageOcrModel.state.result.text, 'Parsed.');
+    pageOcrModel.move(1);
+    await settle();
+    assert.deepEqual(pageOcrModel.state, { status: 'unscanned', configured });
+    assert.deepEqual(calls, ['/api/ocr/page', '/api/ocr/page/text-layer', '/api/ocr/page', '/api/ocr/page/text-layer', '/api/ocr/scan/config']);
+  });
+}

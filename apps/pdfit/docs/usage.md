@@ -228,7 +228,7 @@ Choose **Fit Width** or **Fit Height**, use **Zoom −** or **Zoom +**, or enter
 
 Open **Image** and turn on **Deskew** to correct a slight tilt in a scan. New documents open with Deskew off. Switching it on or off keeps your place.
 
-The toolbar uses English captions and shows tooltips in your interface language. Select **Text** for the current page’s text, summary, translation or read-aloud controls. **Scan** appears beside **Text** when pages still need scanning. **Pages** sits between **Index** and **Download** and stays available after the scan finishes.
+**Search** sits to the left of **Display**. Open **Scan** for the current page’s text, read-aloud script, summary or translation. **Pages** sits between **Index** and **Download** and stays available after the scan finishes.
 
 Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
@@ -354,7 +354,7 @@ The trash icon in the title bar clears the entire outline after confirmation. Th
 
 ## Page translation
 
-Open **Text** and select **Translation** next to **Summary**. Choose the source and target languages at the top of the tab. PDFit saves both choices for this book on the server and defaults to English → Korean. The Translation tab follows page changes in the viewer. Use the arrows in the dialog to browse independently. Select the page number between the arrows to show that page in the viewer.
+Open **Scan** and select **Translation** next to **Summary**. Choose the source and target languages at the top of the tab. PDFit saves both choices for this book on the server and defaults to English → Korean. The Translation tab follows page changes in the viewer. Use the arrows in the dialog to browse independently. Select the page number between the arrows to show that page in the viewer.
 
 Choose **OCR** to use the saved page text. If the page has no text yet, select **Run OCR** first. **Manual input** opens a text box. Once the source is ready, select **Translate**. The default LLM from **Settings → AI Servers** receives the source and streams the Markdown translation below the controls.
 
@@ -368,41 +368,39 @@ A saved clip is read in the background. The text comes from the PDF itself when 
 
 Open the paperclip beside a cover card's filename to see just that book's clips. Switch between **Date added** and **Page order** above the grid. A clip opens the same detail as **My clips**. Write in **Memo** under the capture and press **Save** to persist the text. **Reset** restores the last saved memo.
 
-In the viewer, **Text** opens the text dialog on the current page. Use the left and right buttons to browse one page at a time. The PDF viewer keeps its reading position. The dialog shows saved results first. If the page has no saved result, PDFit reads and saves usable text embedded in the PDF. For an image-only page, select **Scan page** to ask the configured AI server to read it. An empty result, including a divider with only a watermark, shows **No OCR text** and is saved for later scans. The dialog shows a slow-scan hint after four seconds and a Settings hint when the page needs vision OCR and no AI server is configured.
+Open **Scan → Text**. The arrows in the title bar move through the book without moving the viewer. Select the page number to jump there, or turn on the link to follow the viewer. The Text tab puts Copy, Edit, font size, Refresh and Delete above the text.
 
-Page OCR wraps long lines, including indented text and Markdown code blocks, to fit the dialog width. Resizing the dialog or changing its font size reflows the text. Copying the result uses the original saved text.
+PDFit shows saved text first. On a new page it checks the PDF text layer and saves usable text automatically. If the page needs image recognition, follow the setup instructions or choose **Scan this page only**. After four seconds the popup explains the wait. Long lines and code blocks wrap to fit the window. Copy preserves the original text.
 
-For a page without body text, choose **Mark as no text** beside **Scan page**. If the page already has OCR text, open the pencil menu first. The popup shows **No OCR text**, and document scans skip recognition for that page. The trash button clears the saved status. When you reopen the page in the dialog, PDFit reads any usable embedded text again.
+For a page without body text, choose **Mark as no text** below the scan buttons. If the page already has OCR text, open the pencil menu first. The popup shows **No OCR text**, and document scans skip recognition for that page. The trash button clears the saved status. When you reopen the page in the dialog, PDFit reads any usable embedded text again.
 
 An explicit scan keeps running when you browse another page or close the dialog. Its result stays available until the PDF changes. A scan request that fails to reach the runtime retries for about 30 seconds. Page and clip OCR are available for local library files. See the [page OCR API](../../../packages/pdfit/docs/api.md#ocr-local-runtime).
 
 ### Summarize the current page
 
-Open **Text** and select **Summary**. The underline marks the active tab. If the popup lists missing pages, switch to **OCR** and scan those pages first. PDFit needs the current page and its immediate neighbors. A confirmed blank counts as a neighbor. A one-page document needs only its own text.
+Open **Scan** and select **Summary**. The underline marks the active tab. If the popup lists missing pages, switch to **Text** and scan those pages first. PDFit needs the current page and its immediate neighbors. A confirmed blank counts as a neighbor. A one-page document needs only its own text.
 
 Choose **Generate** to summarize the page shown in the popup. The default LLM uses the neighboring pages to interpret references and sentences that cross a page break. Check the result against the original, especially numbers and qualifications.
 
 The pencil opens the saved summary. **Save** splits the edited text into sentences. **Regenerate** asks before replacing your edits. Correcting the OCR leaves the summary in place with a warning. Deleting the current page’s OCR also deletes its summary.
 
-**Read aloud** reads the summary and continues to the next page. Select a progress box to start from that sentence. While you listen, PDFit looks up the next summary and saves a new one only if none exists. It prepares the next page’s audio once it has received the current page’s audio.
-
-If required OCR is missing, playback stops on the affected page and lists the pages to scan. Switching tabs cancels playback and pending requests for the next page. Any summaries already saved remain available.
+Switch to **Read aloud** to listen to the page text. The Summary tab does not play audio or prepare the next page.
 
 ### Read the page aloud
 
-Open **Text** on a scanned page and choose **Read aloud**. If the page has no saved script, PDFit shows **Generating read-aloud script…** and disables **Prepare script**. The script appears below the OCR text. **Generating audio** shows how many sentences have audio, starting at zero. Playback starts automatically.
+Open **Scan → Read aloud**. PDFit shows the saved script. If the page needs OCR, return to **Text** to scan it first.
 
-Before the script appears, **Prepare script** sits beside **Read aloud**. It creates only the script. PDFit keeps passages in their original order and skips figure captions, labels, tables and parenthetical references. If you choose **Read aloud** while PDFit prepares the script, playback waits for that same script and then starts automatically once the audio is ready. Choose **Stop** while waiting to finish the script without starting playback.
+Choose **Prepare script** to separate the text into sentences. PDFit skips running titles, page numbers, captions, tables and parenthetical references. It can repair word spacing while preserving the original letters and punctuation. Review the script, then choose **Read aloud** to start playback.
 
-The boxes next to **Read aloud** stay visible at the bottom of the OCR window as the script scrolls. Each box matches one line in reading order. Both the box and the text show the line's audio status. Gray means pending, yellow means loading, and green means ready. A white outline marks the box for the sentence playing now.
+The boxes next to **Read aloud** stay visible at the top of the tab as the script scrolls. Each box matches one line in reading order. Both the box and the text show the line's audio status. Gray means pending, yellow means loading, and green means ready. A white outline marks the box for the sentence playing now.
 
 Select any box to start at that sentence, even while PDFit is preparing audio, reading or paused. Each click stops the previous playback and starts a new queue. PDFit reuses saved audio or generates the selected sentence first. Playback starts as soon as that sentence is ready. PDFit fills gaps after that sentence first, then saves any missing audio for earlier lines without reading them aloud. If playback catches up with synthesis, it waits and resumes automatically. Reading continues on the next page as usual.
 
-Drag the slider at the bottom right to change the reading volume. The arrows beside it adjust speed in steps of 0.1 from 0.5 to 2.0. Normal speed is 1.0. Both settings take effect immediately and stay in the viewer tab when you jump to a sentence or turn the page. Reloading the tab restores full volume and normal speed.
+Select the speaker and drag the vertical slider to change the reading volume. The arrows beside the speedometer adjust speed in steps of 0.1 from 0.5 to 2.0. Normal speed is 1.0. Both settings take effect immediately and stay in the viewer tab when you jump to a sentence or turn the page. Reloading the tab restores full volume and normal speed.
 
 Use the pencil beside the script heading to edit or remove individual lines, insert a line above an existing one, or add a line at the end. A line keeps its audio if its text stays the same. The trash icon next to a green line clears that line’s audio. The trash icon beside the heading clears the script and its audio.
 
-In Chrome, PDFit starts playback when the first three sentences are buffered. On shorter pages, it starts when all sentences are buffered. The server synthesizes the remaining sentences in parallel while the page plays. Playback waits for more audio if it catches up with the buffer. The left footer button pauses or resumes playback and cancels audio while it is preparing. The viewer can load the next page's audio in advance. It advances when playback ends and stops at the last page. Closing the popup or editing OCR ends the reading session.
+In Chrome, PDFit starts playback when the first three sentences are buffered. On shorter pages, it starts when all sentences are buffered. The server synthesizes the remaining sentences in parallel while the page plays. Playback waits for more audio if it catches up with the buffer. The playback button pauses or resumes playback and cancels audio while it is preparing. The viewer can load the next page's audio in advance. It advances when playback ends and stops at the last page. Closing the popup or editing OCR ends the reading session.
 
 In **Settings → AI servers**, register a speech model and choose it under **Default TTS model**. The TTS model and the LLM that prepares the script can use different servers. A new playback request looks up the current TTS model and uses only audio cached for that model and voice. [Read-aloud API](../../../packages/pdfit/docs/api.md#page-read-aloud)
 
@@ -412,7 +410,7 @@ Free starts a background scan when an upload or library refresh registers a new 
 
 Refreshing the same book, renaming it or moving it in PDFit keeps its registration. Previously registered books stay out of the automatic queue. After a restart, the account resumes at the first page it had yet to attempt. A page interrupted during processing may need a manual scan.
 
-Select **Scan** to start at the first page without a saved result. PDFit skips pages with saved text or a confirmed empty result. Once every page has a result, the button disappears. Above the progress bar, a fixed-width button shows up to two in-flight page numbers and the total in flight. Open it to see every in-flight page in a grid that updates as the scan runs. You can keep reading, switch documents, or close a viewer while the server runs the scan.
+On an image page without a saved result, **Scan → Text → Scan all** shows the number of pages left and the total. PDFit starts with the page shown in the popup, then scans the other missing pages from the beginning of the book. Saved text and confirmed blank pages count as complete. Above the progress bar, a fixed-width button shows up to two in-flight page numbers and the total in flight. Open it to see every in-flight page in a grid that updates as the scan runs. You can keep reading, switch documents, or close a viewer while the server runs the scan.
 
 During a scan, the toolbar shows the current scan’s completion percentage and estimated time left. The percentage counts newly saved pages against the pages that needed scanning at the start. The estimate starts at `00:00`. Each time the browser sees new results, it divides elapsed time by the number saved and multiplies by the number still queued or in progress. On reload, the browser starts measuring from the pages still pending. A page that fails and leaves the queue lowers the final percentage and drops out of the time estimate. [Browser scan model](../../../packages/pdfit/src/front/model/ocrScanModel.ts)
 

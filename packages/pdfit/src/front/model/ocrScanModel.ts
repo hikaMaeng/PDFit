@@ -269,7 +269,7 @@ class OcrScanModel {
     return () => { this.pagesViewers -= 1; };
   }
 
-  async change(change: { startPage: number } | { id: string }) {
+  async change(change: { startPage: number; priorityPage?: number } | { id: string }) {
     if (this.pending) return;
     this.cancelPoll?.();
     this.requestVersion += 1;
