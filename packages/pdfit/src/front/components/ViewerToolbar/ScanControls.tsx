@@ -5,7 +5,6 @@ import { Box, Button, ButtonBase, DialogActions, DialogContent, DialogTitle, Lin
 import { alpha, type Theme } from '@mui/material/styles';
 import type { ViewerPanel } from '../../model/viewerPanel.js';
 import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
-import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
 import { isOcrScanActive, type OcrScanJob, type SpeechPageProgress } from '../../../common/protocol/ocr/scan.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -215,8 +214,6 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
   const { t, language } = usePdfitI18n();
   const model = getOcrScanModel(folder, filename, revision);
   const dialogOpen = useSyncExternalStore(panel.subscribe, panel.isOpen, panel.isOpen);
-  const getStartPage = () => model.firstUnscannedPage(pageCount);
-  const startPage = useSyncExternalStore(model.subscribe, getStartPage, getStartPage);
   const snapshot = dialogOpen ? model.getVersion : model.getControlsVersion;
   useSyncExternalStore(model.subscribe, snapshot, snapshot);
   const [activeDialogOpen, setActiveDialogOpen] = useState(false);
@@ -283,8 +280,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
       </Box>
       <Button size="small" color="inherit" sx={{ minWidth: 0, px: 0.5, textTransform: 'none' }} disabled={job?.status !== 'running' || cancelling}
         onClick={() => { if (job) void model.change({ id: job.id }); }}>{t('cancel')}</Button>
-    </> : startPage !== null && <ToolbarButton icon={<DocumentScannerOutlinedIcon />} caption={toolbarLabels.scan}
-      label={t(scanKeys.start)} data-testid="viewer-scan-start" onClick={() => void model.change({ startPage })} />}
+    </> : null}
     {dialogOpen && <ScanPagesDialog pageCount={pageCount} markers={model.getPageStatus()} pagesFailed={pagesFailed} pagesNotice={pagesNotice}
       onRefresh={model.refreshStatus} jobFailed={error}
       notice={notice ?? (active ? progressLabel : null)} failure={currentJob?.failure} onClose={panel.close}

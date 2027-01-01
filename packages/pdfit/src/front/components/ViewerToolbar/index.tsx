@@ -27,7 +27,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import TocIcon from '@mui/icons-material/Toc';
 import SearchIcon from '@mui/icons-material/Search';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
-import TextSnippetOutlinedIcon from '@mui/icons-material/TextSnippetOutlined';
+import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import { DEFAULT_COLOR_ADJUSTMENTS, sameColorAdjustments, type PdfGpuColorAdjustments, type PdfGpuColorAdjustmentState } from '@pdfgpu/core';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -139,8 +139,7 @@ export function ViewerCommentsButton({ buttonId, panelId, open, onToggle }: {
 }
 
 export function PageOcrToolbarButton({ onOpen, disabled }: { onOpen: () => void; disabled: boolean }) {
-  const { t } = usePdfitI18n();
-  return <ToolbarButton icon={<TextSnippetOutlinedIcon />} caption={labels.text} label={t('ocrPage')}
+  return <ToolbarButton icon={<DocumentScannerOutlinedIcon />} caption={labels.scan} label={labels.scan}
     data-testid="page-ocr-open" aria-haspopup="dialog" onClick={onOpen} disabled={disabled} />;
 }
 
@@ -322,25 +321,18 @@ const DisplayControls = memo(function DisplayControls(props: Pick<Props,
   </>;
 });
 
-const BookControls = memo(function BookControls(props: Pick<Props,
-  'pageCount' | 'scanBook' | 'outlineId' | 'onOpenOutline' | 'outlineDisabled' | 'onNavigateToPage' |
-  'outlinePanel' | 'outlineOpen' | 'registerAssistantPanel'>) {
+const OutlineControl = memo(function OutlineControl(props: Pick<Props,
+  'outlineId' | 'onOpenOutline' | 'outlineDisabled' | 'outlinePanel' | 'outlineOpen'>) {
   const { t } = usePdfitI18n();
-  const search = useContext(ViewerBookSearchContext);
-  const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
   const outlineButton = (open: boolean) => (
       <ToolbarButton icon={<TocIcon />} caption={labels.contents} label={t('tableOfContents')}
         id={`${props.outlineId}-trigger`} data-testid="viewer-outline-open" aria-haspopup="dialog"
         aria-expanded={open} aria-controls={open ? props.outlineId : undefined}
         onClick={props.onOpenOutline} disabled={props.outlineDisabled} color={open ? 'primary' : 'default'} />
   );
-  return <>
-    {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount} registerAssistantPanel={props.registerAssistantPanel}
-      navigate={props.onNavigateToPage} openOutline={props.onOpenOutline} />}
-    {props.outlinePanel
-      ? <ViewerPanelSlot panel={props.outlinePanel}>{outlineButton}</ViewerPanelSlot>
-      : outlineButton(!!props.outlineOpen)}
-  </>;
+  return props.outlinePanel
+    ? <ViewerPanelSlot panel={props.outlinePanel}>{outlineButton}</ViewerPanelSlot>
+    : outlineButton(!!props.outlineOpen);
 });
 
 const PageStepButton = memo(function PageStepButton({ direction, disabled, onClick }: {
@@ -392,6 +384,7 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
 });
 
 export function ViewerToolbar(props: Props) {
+  const search = useContext(ViewerBookSearchContext);
   const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
   const scanKey = scanBook && JSON.stringify([scanBook.folder, scanBook.filename, scanBook.revision]);
   const pagesPanel = useMemo(() => new ViewerPanel(), [scanKey]);
@@ -402,6 +395,8 @@ export function ViewerToolbar(props: Props) {
       onSubmitPage={props.onSubmitPage} pageCount={props.pageCount} onNext={props.onNext}
       nextDisabled={props.nextDisabled} />
   }>
+    {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount} registerAssistantPanel={props.registerAssistantPanel}
+      navigate={props.onNavigateToPage} openOutline={props.onOpenOutline} />}
     <DisplayControls pageLayout={props.pageLayout} onPageLayoutChange={props.onPageLayoutChange}
       coverAloneSelected={props.coverAloneSelected} onToggleSpreadCover={props.onToggleSpreadCover}
       continuousScroll={props.continuousScroll} onToggleContinuousScroll={props.onToggleContinuousScroll}
@@ -415,9 +410,8 @@ export function ViewerToolbar(props: Props) {
     {props.pageOcrAction}
     {scanBook && <ScanControls key={scanKey} panel={pagesPanel}
       {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} registerAssistantPanel={props.registerAssistantPanel} />}
-    <BookControls pageCount={props.pageCount} scanBook={props.scanBook} outlineId={props.outlineId}
-      onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} registerAssistantPanel={props.registerAssistantPanel}
-      onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen} />
+    <OutlineControl outlineId={props.outlineId} onOpenOutline={props.onOpenOutline}
+      outlineDisabled={props.outlineDisabled} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen} />
     {scanBook && <ScanPagesButton {...scanBook} panel={pagesPanel} />}
     {props.onDownload && <ViewerDownloadButton onDownload={props.onDownload} />}
   </ViewerToolbarFrame>;

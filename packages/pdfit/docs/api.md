@@ -415,8 +415,9 @@ Include the PDF revision header when the viewer has one. The
 reads saved OCR, then the default LLM selects text in source order.
 PDFit removes captions, panel labels, parenthetical asides and table rows from
 the narration input, then gives the LLM numbered sentence candidates. The model
-returns an ordered ID array. PDFit validates those IDs and stores the exact
-selected sentences beside the OCR for that revision. An OCR edit or deletion
+returns an ordered ID array and may suggest spacing changes by ID. PDFit checks
+the order and accepts a suggestion only if removing whitespace gives the original
+character sequence. It saves the selected sentences alongside that OCR revision. An OCR edit or deletion
 discards the old script. `POST /api/ocr/page/speech/script` accepts the same page
 request and returns `{ sentences, scriptRevision, cached, lineIds, audioReady }`, preparing the script without synthesis.
 The viewer sends `Accept: text/event-stream` to receive keep-alive comments every
@@ -493,6 +494,8 @@ The [OCR router](../src/server/routes/ocr.ts) registers these endpoints when the
 
 | Request | Result |
 | --- | --- |
+| `GET /api/ocr/scan/config` | `{ configured }` tells the viewer whether the default OCR model resolves. |
+| `POST /api/ocr/scan` with book, `startPage: 1` and 1-based `priorityPage` | `202 { job }`. Scan the selected page first, then the remaining unsaved pages in order. |
 | `POST /api/ocr/scan` with book and 1-based `startPage` | `202 { job }`. A second start for an active document returns its existing job. |
 | `GET /api/ocr/scan?folder=…&filename=…` | `{ job }` with the active or recent job, or `null` when absent. |
 | `POST /api/ocr/scan/cancel` with book and job `id` | `{ job }`. Only a matching running job enters cancellation. |

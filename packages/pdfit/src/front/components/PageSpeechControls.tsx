@@ -1,8 +1,11 @@
 import { DismissibleAlert } from './DismissibleAlert.js';
-import React, { memo, useSyncExternalStore } from 'react';
-import { Box, IconButton, Slider, Typography } from '@mui/material';
+import React, { memo, useState, useSyncExternalStore } from 'react';
+import { Box, Button, IconButton, Slider, Typography } from '@mui/material';
+import { PopupPopover } from './viewer-popup/Popup.js';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import RecordVoiceOverOutlinedIcon from '@mui/icons-material/RecordVoiceOverOutlined';
+import SpeedOutlinedIcon from '@mui/icons-material/SpeedOutlined';
 import VolumeUpOutlinedIcon from '@mui/icons-material/VolumeUpOutlined';
 import PauseOutlinedIcon from '@mui/icons-material/PauseOutlined';
 import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
@@ -36,7 +39,7 @@ export const PageSpeechButton = memo(function PageSpeechButton({ following = fal
   const playback = {
     idle: RSC.VIEWER_OCR_SPEECH_READ_BUTTON,
     failed: RSC.VIEWER_OCR_SPEECH_READ_BUTTON,
-    ready: RSC.VIEWER_OCR_SPEECH_PLAY_BUTTON,
+    ready: RSC.VIEWER_OCR_SPEECH_READ_BUTTON,
     playing: RSC.VIEWER_OCR_SPEECH_PAUSE_BUTTON,
     paused: RSC.VIEWER_OCR_SPEECH_RESUME_BUTTON,
     preparing: RSC.VIEWER_OCR_SPEECH_STOP_BUTTON,
@@ -44,12 +47,12 @@ export const PageSpeechButton = memo(function PageSpeechButton({ following = fal
   const label = t(playback[status]);
   const icon = status === 'preparing' ? <StopOutlinedIcon fontSize="small" />
     : status === 'playing' ? <PauseOutlinedIcon fontSize="small" />
-      : status === 'idle' || status === 'failed' ? <VolumeUpOutlinedIcon fontSize="small" /> : <PlayArrowOutlinedIcon fontSize="small" />;
-  return <IconButton size="small" aria-label={label} title={label}
+      : status !== 'paused' ? <RecordVoiceOverOutlinedIcon fontSize="small" /> : <PlayArrowOutlinedIcon fontSize="small" />;
+  return <Button size="small" variant="contained" startIcon={icon} sx={{ flexShrink: 0, textTransform: 'none' }}
     data-testid={status === 'preparing' ? 'page-ocr-speech-stop' : 'page-ocr-speech'} disabled={locked}
     onClick={status === 'preparing' ? pageOcrModel.stopSpeech : status === 'playing' ? pageSpeechModel.pause : () => pageOcrModel.readAloud(onPage)}>
-    {icon}
-  </IconButton>;
+    {label}
+  </Button>;
 });
 
 export const PageSpeechSettings = memo(function PageSpeechSettings() {
@@ -59,10 +62,22 @@ export const PageSpeechSettings = memo(function PageSpeechSettings() {
   const rate = useSyncExternalStore(subscribeSettings, getRate, getRate);
   const slower = t(RSC.VIEWER_OCR_SPEECH_SLOWER_BUTTON);
   const faster = t(RSC.VIEWER_OCR_SPEECH_FASTER_BUTTON);
-  return <Box sx={{ display: 'flex', alignItems: 'center', ml: 'auto', pl: 1.5, flexShrink: 0 }}>
-    <Slider size="small" aria-label={t(RSC.VIEWER_OCR_SPEECH_VOLUME_LABEL)} value={volume}
-      onChange={(_, value) => { if (typeof value === 'number') pageSpeechModel.setVolume(value); }}
-      sx={{ width: 72, mr: 1.5, py: 1.5 }} />
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const volumeLabel = t(RSC.VIEWER_OCR_SPEECH_VOLUME_LABEL);
+  return <Box sx={{ display: 'flex', alignItems: 'center', ml: 'auto', gap: .25, flexShrink: 0 }}>
+    <IconButton size="small" aria-label={volumeLabel} title={volumeLabel} aria-expanded={!!anchor}
+      onClick={event => setAnchor(event.currentTarget)}>
+      <VolumeUpOutlinedIcon fontSize="small" />
+    </IconButton>
+    <PopupPopover popupTitle={volumeLabel} open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)}
+      onKeyDown={event => event.stopPropagation()} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      transformOrigin={{ vertical: 'top', horizontal: 'center' }}>
+      <Box sx={{ height: 128, py: 2.5, px: 1, display: 'flex', justifyContent: 'center' }}>
+        <Slider size="small" orientation="vertical" aria-label={volumeLabel} value={volume}
+          onChange={(_, value) => { if (typeof value === 'number') pageSpeechModel.setVolume(value); }} />
+      </Box>
+    </PopupPopover>
+    <SpeedOutlinedIcon fontSize="small" sx={{ ml: .75 }} />
     <IconButton size="small" aria-label={slower} title={slower} disabled={rate <= MIN_SPEECH_RATE}
       onClick={() => pageSpeechModel.changeRate(-1)} sx={{ p: .25 }}>
       <ChevronLeftIcon fontSize="small" />
@@ -76,14 +91,13 @@ export const PageSpeechSettings = memo(function PageSpeechSettings() {
   </Box>;
 });
 
-export const PageSpeechProgress = memo(function PageSpeechProgress({ summary = false }: { summary?: boolean }) {
+export const PageSpeechProgress = memo(function PageSpeechProgress() {
   const { t } = usePdfitI18n();
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
   const readProgress = () => pageSpeechModel.state.status === 'preparing' ? pageSpeechModel.getLineVersion() : 0;
   useSyncExternalStore(pageSpeechModel.subscribeLines, readProgress, readProgress);
   const state = pageSpeechModel.state;
-  const hasOcrScript = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getHasScript, pageSpeechScriptModel.getHasScript);
-  const hasScript = summary || hasOcrScript;
+  const hasScript = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getHasScript, pageSpeechScriptModel.getHasScript);
   if (state.status !== 'preparing') return null;
   const progress = pageSpeechModel.audioProgress;
   const label = pageSpeechModel.getAwaitingScript() && !hasScript

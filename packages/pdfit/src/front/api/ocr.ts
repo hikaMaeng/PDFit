@@ -130,6 +130,10 @@ async function requestScan<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export function getOcrConfiguration(signal: AbortSignal) {
+  return requestScan<{ configured: boolean }>('/config', { signal });
+}
+
 export function getOcrScan(book: OcrScanBook) {
   return requestScan<{ job: OcrScanJob | null }>(`?${new URLSearchParams({ folder: book.folder, filename: book.filename })}`);
 }
@@ -141,7 +145,7 @@ export async function listOcrScanPages(book: OcrScanBook, signal?: AbortSignal):
   return { pages, blankPages, speechPages };
 }
 
-export function changeOcrScan(book: OcrScanBook, change: { startPage: number } | { id: string }) {
+export function changeOcrScan(book: OcrScanBook, change: { startPage: number; priorityPage?: number } | { id: string }) {
   return requestScan<{ job: OcrScanJob | null }>('id' in change ? '/cancel' : '', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(book.revision) },

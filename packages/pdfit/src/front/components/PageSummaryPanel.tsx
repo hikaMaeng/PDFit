@@ -1,11 +1,10 @@
 import { PopupEditorActions, usePopupRequest } from './viewer-popup/Popup.js';
 import { PdfitMarkdown } from './markdown/PdfitMarkdown.js';
-import React, { memo, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { Box, Button, CircularProgress, IconButton, Typography } from '@mui/material';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { pageSummaryModel as model } from '../model/pageSummary.js';
-import { pageSpeechModel } from '../model/pageSpeech.js';
 import { pageOcrModel } from '../model/pageOcr.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import { OcrTextActions } from './OcrTextPanel.js';
@@ -21,7 +20,7 @@ export function SummaryActions() {
   return <>
     <OcrTextActions key={model.value?.scriptRevision} testId="page-summary" iconOnly
       state={text && !model.locked ? { status: 'done', text, source: 'summary' } : { status: 'unavailable' }} />
-    <IconButton size="small" aria-label={label} title={label} disabled={!model.playable} onClick={model.edit}>
+    <IconButton size="small" aria-label={label} title={label} disabled={!model.editable} onClick={model.edit}>
       <EditOutlinedIcon fontSize="small" />
     </IconButton>
   </>;
@@ -54,8 +53,9 @@ export function PageSummaryPanel({ bookKey }: { bookKey: string }) {
         <ViewerPopupText kind="ocr" bookKey={bookKey} sx={{ p: 1.25, pt: .25, border: 1, borderColor: 'divider',
           borderRadius: 1, bgcolor: 'action.hover' }}>
           <Box data-testid="page-summary-text" sx={{ fontSize: popupTextFontSize, lineHeight: 1.6, userSelect: 'text' }}>
-            {value.sentences.map((sentence, index) => <SummaryLine key={value.lineIds[index]}
-              revision={value.scriptRevision} sentence={sentence} index={index} />)}
+            {value.sentences.map((sentence, index) => <Box key={value.lineIds[index]} dir="auto" sx={{ mb: .75, overflowWrap: 'anywhere' }}>
+              <PdfitMarkdown body={sentence} />
+            </Box>)}
           </Box>
         </ViewerPopupText>
       </>}
@@ -67,20 +67,6 @@ export function PageSummaryPanel({ bookKey }: { bookKey: string }) {
     </>}
   </>;
 }
-
-const SummaryLine = memo(function SummaryLine({ sentence, revision, index }: { sentence: string; revision: string; index: number }) {
-  const read = () => pageSpeechModel.getLine(revision, index).playback;
-  const playback = useSyncExternalStore(pageSpeechModel.subscribeLines, read, read);
-  const active = playback === 'playing' || playback === 'paused';
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (active) ref.current?.scrollIntoView({ block: 'nearest' });
-  }, [active]);
-  return <Box dir="auto" ref={ref} aria-current={active || undefined} data-playback-state={playback}
-    sx={{ m: 0, mb: .75, borderRadius: .5, overflowWrap: 'anywhere',
-      px: .75, mx: -.75, bgcolor: active ? 'action.selected' : undefined,
-      borderInlineStart: '3px solid', borderColor: active ? 'primary.main' : 'transparent', color: 'text.primary' }}><PdfitMarkdown body={sentence} /></Box>;
-});
 
 function SummaryEditor() {
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);

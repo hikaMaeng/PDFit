@@ -43,13 +43,13 @@ export async function runAssistantPagePanel(book: Book, panel: string, operation
 }
 
 async function waitForSpeechSource(book: Book) {
-  const ready = () => !ensureOcr(book) || (pageOcrModel.tab === 'summary' ? !pageSummaryModel.pending : pageOcrModel.state.status !== 'checking');
+  const ready = () => !ensureOcr(book) || (pageOcrModel.state.status !== 'checking' && pageSpeechScriptModel.pending !== 'loading');
   if (ready()) return;
   await new Promise<void>((resolve) => {
-    const finish = () => { window.clearTimeout(timer); unsubscribe(); unsubscribeSummary(); resolve(); };
+    const finish = () => { window.clearTimeout(timer); unsubscribe(); unsubscribeScript(); resolve(); };
     const check = () => { if (ready()) finish(); };
     const unsubscribe = pageOcrModel.subscribe(check);
-    const unsubscribeSummary = pageSummaryModel.subscribe(check);
+    const unsubscribeScript = pageSpeechScriptModel.subscribe(check);
     const timer = window.setTimeout(finish, 12_000);
     check();
   });
@@ -64,7 +64,7 @@ export async function runAssistantPageAction(book: Book, action: string, args: R
     if (operation === 'follow' && typeof args.enabled === 'boolean') {
       if (pageOcrModel.autoFollow !== args.enabled) pageOcrModel.toggleAutoFollow(page);
       if (pageOcrModel.autoFollow !== args.enabled) throw new Error('OCR page following was not changed.');
-    } else if (operation === 'tab' && (args.tab === 'ocr' || args.tab === 'summary')) {
+    } else if (operation === 'tab' && (args.tab === 'ocr' || args.tab === 'speech' || args.tab === 'summary')) {
       pageOcrModel.selectTab(args.tab);
       if (pageOcrModel.tab !== args.tab) throw new Error('The requested tab is unavailable while the current page is being edited.');
     } else if (operation === 'move' && typeof args.offset === 'number' && Number.isInteger(args.offset)) {
@@ -84,14 +84,14 @@ export async function runAssistantPageAction(book: Book, action: string, args: R
     else if (operation === 'stop') { if (!ensureOcr(book)) throw new Error('The document is not being read aloud.'); pageOcrModel.stopSpeech(); }
     else if (operation === 'play' || operation === 'seek') {
       if (!ensureOcr(book)) pageOcrModel.open(book.folder, book.filename, page, pageCount, book.revision);
-      if (pageOcrModel.tab === 'translation') throw new Error('Select OCR or summary for speech.');
+      pageOcrModel.selectTab('speech');
       await waitForSpeechSource(book);
       if (!ensureOcr(book)) throw new Error('The reader changed while loading speech.');
-      if (pageOcrModel.tab === 'summary' && !pageSummaryModel.playable || pageOcrModel.tab === 'ocr' && pageOcrModel.state.status !== 'ready') throw new Error('The selected page is not ready for speech.');
+      if (pageOcrModel.tab !== 'speech' || pageOcrModel.state.status !== 'ready') throw new Error('The selected page is not ready for speech.');
       const lineId = typeof args.lineId === 'string' ? args.lineId : undefined;
       if (operation === 'seek' && !lineId) throw new Error('A saved script line ID is required.');
       if (lineId) {
-        const lineIds = pageOcrModel.tab === 'summary' ? pageSummaryModel.value?.lineIds : pageSpeechScriptModel.value?.lineIds;
+        const lineIds = pageSpeechScriptModel.value?.lineIds;
         if (!lineIds?.includes(lineId)) throw new Error('The specified reading line was not found.');
       }
       pageOcrModel.readAloud(navigate, lineId);

@@ -1,7 +1,7 @@
 import { PopupEditorActions } from './viewer-popup/Popup.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import React, { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Box, Button, CircularProgress, Divider, IconButton, Tab, Tabs, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, IconButton, Tab, Tabs, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import LinkOutlinedIcon from '@mui/icons-material/LinkOutlined';
@@ -18,6 +18,9 @@ import { pageSpeechScriptModel } from '../model/pageSpeechScript.js';
 import { viewerPopupBookKey } from '../model/viewerPopupGeometry.js';
 import { ViewerPopupFrame } from './viewer-popup/ViewerPopupFrame.js';
 import { ViewerPopupRefreshButton } from './viewer-popup/ViewerPopupRefreshButton.js';
+import { toolbarLabels } from './ViewerToolbar/resource.js';
+import { PopupFontButtons } from './viewer-popup/ViewerPopupText.js';
+import { PageScanOptions } from './PageScanOptions.js';
 import { RSC } from './resource.js';
 import { OcrTextActions, OcrTextContent, type OcrPanelState } from './OcrTextPanel.js';
 import { PageSpeechAlert, PageSpeechButton, PageSpeechProgress, PageSpeechSettings } from './PageSpeechControls.js';
@@ -61,6 +64,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, translationEnabled
   useSyncExternalStore(pageSummaryModel.subscribe, pageSummaryModel.getPanelVersion, pageSummaryModel.getPanelVersion);
   const { state, autoFollow, continuingSpeech, tab } = pageOcrModel;
   const summary = tab === 'summary';
+  const speech = tab === 'speech';
   const savingSummary = pageSummaryModel.pending === 'saving';
   const translating = tab === 'translation';
   const titleId = `page-${tab}-dialog-title`;
@@ -101,51 +105,42 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, translationEnabled
       if (source !== 'blank') return { status: 'done', text, source };
     }
   }, [state, reason]);
-  const showSpeech = summary ? pageSummaryModel.playable : continuingSpeech || (state.status === 'ready' && panel?.status === 'done'
-    && state.result.revision && panel.text.trim());
+  const hasText = state.status === 'ready' && !!state.result.revision && !!state.result.text.trim();
 
-  return <ViewerPopupFrame kind="ocr" bookKey={bookKey} testId="page-ocr-dialog" labelledBy={titleId}
+  return <ViewerPopupFrame kind="ocr" bookKey={bookKey} testId="page-ocr-dialog" labelledBy="page-scan-title"
     moveLabel={t(RSC.VIEWER_OCR_MOVE_LABEL)} defaultRect={defaultRect} minWidth={minWidth} minHeight={280}
     // Leaving the editor returns focus to the title bar.
     focusKey={editing} closeDisabled={savingSummary || editor?.saving || deleting || markingBlank} onClose={close}
     sx={{ containerType: 'inline-size', containerName: 'page-ocr' }}
-    headerSx={{
-      gap: .25, pl: .5,
-      '@container page-ocr (max-width: 579px)': { flexWrap: 'wrap', '& .MuiTabs-root': { flexBasis: 'calc(100% - 36px)' } },
-      '@container page-ocr (max-width: 370px)': { gap: 0, '& .MuiIconButton-root': { p: .25 } },
+    headerSx={{ pl: 1.5, gap: .5,
+      '@container page-ocr (max-width: 540px)': { flexWrap: 'wrap', '& .MuiTabs-root': { order: 3, flexBasis: '100%' } },
     }}
-    // The buttons wrap one by one in a narrow popup.
-    actionsSx={{ display: 'contents' }}
-    heading={<Tabs value={tab} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile onChange={(_, next) => pageOcrModel.selectTab(next)}
+    heading={<>
+      <Typography component="h2" id="page-scan-title" fontWeight={700} fontSize="1.125rem" lang="en" translate="no">
+        {toolbarLabels.scan}
+      </Typography>
+      <Tabs value={tab} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile onChange={(_, next) => pageOcrModel.selectTab(next)}
         sx={{ flex: 1, minWidth: 0, minHeight: 32, '& .MuiTab-root': {
-          minWidth: 0, minHeight: 32, px: 1, py: .5, fontSize: '1rem', fontWeight: 700, textTransform: 'none',
+          minWidth: 0, minHeight: 32, px: 1, py: .5, fontSize: '.875rem', fontWeight: 600, textTransform: 'none',
           color: 'text.secondary', '&.Mui-selected': { color: 'text.primary', bgcolor: 'action.selected', borderRadius: '5px 5px 0 0' },
         } }}>
         <Tab value="ocr" id="page-ocr-dialog-title" aria-controls="page-text-panel" disabled={blocked && tab !== 'ocr'}
           label={t(RSC.VIEWER_OCR_TITLE)} />
+        <Tab value="speech" id="page-speech-dialog-title" aria-controls="page-text-panel" disabled={blocked && !speech}
+          label={t(RSC.VIEWER_SPEECH_TITLE)} />
         <Tab value="summary" id="page-summary-dialog-title" aria-controls="page-text-panel" disabled={blocked && !summary}
           label={t(RSC.VIEWER_SUMMARY_TITLE_TEXT)} />
         {translationEnabled && <Tab value="translation" id="page-translation-dialog-title" aria-controls="page-text-panel"
           disabled={blocked && !translating} label={t(TRANSLATION.VIEWER_TRANSLATION_TITLE_TEXT)} />}
-      </Tabs>}
+      </Tabs>
+    </>}
     actions={<>
-      {!translating && <>
-        {summary ? <SummaryActions /> : <>
-          <OcrTextActions key={page} testId="page-ocr" state={panel ?? { status: 'pending' }} iconOnly />
-          <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={!canEdit} onClick={pageOcrModel.edit}>
-            <EditOutlinedIcon fontSize="small" />
-          </IconButton>
-          <IconButton size="small" aria-label={deleteLabel} title={deleteLabel} disabled={!canEdit} onClick={pageOcrModel.confirmDelete}>
-            <DeleteOutlineIcon fontSize="small" />
-          </IconButton>
-        </>}
-        <Divider orientation="vertical" flexItem sx={{ my: .5, mx: .25 }} />
+      {!translating &&
         <IconButton size="small" color={autoFollow ? 'primary' : 'default'} aria-pressed={autoFollow} disabled={blocked}
           aria-label={followLabel} title={followLabel} data-testid="page-ocr-auto-follow"
           sx={{ bgcolor: autoFollow ? 'action.selected' : undefined }} onClick={() => pageOcrModel.toggleAutoFollow(viewerPage)}>
           <LinkOutlinedIcon fontSize="small" />
-        </IconButton>
-      </>}
+        </IconButton>}
       <Box dir={rtl ? 'rtl' : 'ltr'} sx={{ display: 'flex', flexShrink: 0, alignItems: 'center' }}>
         <IconButton size="small" aria-label={t('previousPage')} title={t('previousPage')} disabled={blocked || page <= 1} onClick={() => pageOcrModel.move(-1)}>
           {rtl ? <NavigateNextIcon fontSize="small" /> : <NavigateBeforeIcon fontSize="small" />}
@@ -158,13 +153,30 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, translationEnabled
           {rtl ? <NavigateBeforeIcon fontSize="small" /> : <NavigateNextIcon fontSize="small" />}
         </IconButton>
       </Box>
-      {translating ? <PageTranslationRefresh /> : <ViewerPopupRefreshButton onRefresh={pageOcrModel.checkPage} disabled={blocked || state.status === 'pending'} busy={summary ? !!pageSummaryModel.pending : state.status === 'checking'} />}
     </>}>
+    {speech && hasText && <SpeechToolbar following={continuingSpeech} onPage={onPage} />}
+    {!speech && <Box dir="ltr" sx={{ display: 'flex', alignItems: 'center', gap: .25, flexShrink: 0, px: 1.25, pt: .75 }}>
+      {translating ? <PageTranslationRefresh /> : <>
+        {summary ? <SummaryActions /> : <>
+          <OcrTextActions key={page} testId="page-ocr" state={panel ?? { status: 'pending' }} iconOnly />
+          <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={!canEdit} onClick={pageOcrModel.edit}>
+            <EditOutlinedIcon fontSize="small" />
+          </IconButton>
+          <PopupFontButtons kind="ocr" bookKey={bookKey} />
+        </>}
+        <ViewerPopupRefreshButton onRefresh={pageOcrModel.checkPage} disabled={blocked || state.status === 'pending'}
+          busy={summary ? !!pageSummaryModel.pending : state.status === 'checking'} />
+        {!summary && <IconButton size="small" aria-label={deleteLabel} title={deleteLabel} disabled={!canEdit} onClick={pageOcrModel.confirmDelete}>
+          <DeleteOutlineIcon fontSize="small" />
+        </IconButton>}
+      </>}
+    </Box>}
     <Box data-popup-body="" id="page-text-panel" role="tabpanel" aria-labelledby={titleId} ref={scrollRef} data-testid="page-ocr-scroll" sx={{
-      display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, p: 2,
+      display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, px: 2, pb: 2, pt: 1,
       overflow: 'auto', overscrollBehavior: 'contain',
     }}>
-      {translating ? <PageTranslationPanel bookKey={bookKey} /> : summary ? <PageSummaryPanel bookKey={bookKey} /> : <>
+      {translating ? <PageTranslationPanel bookKey={bookKey} /> : summary ? <PageSummaryPanel bookKey={bookKey} />
+        : speech && hasText ? <PageSpeechScriptPanel /> : <>
         {state.status === 'checking' ? (
           <Box role="status" sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
             <CircularProgress size={16} />
@@ -176,16 +188,10 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, translationEnabled
         {isBlank ? <Typography role="status" variant="body2" color="text.secondary" data-testid="page-ocr-empty">
           {t(RSC.VIEWER_OCR_NO_RESULT_STATUS)}
         </Typography> : null}
-        {state.status === 'unscanned' ? (
-          <Box sx={{ display: 'grid', gap: 1, justifyItems: 'start' }}>
-            <Typography role="status" variant="body2" color="text.secondary">{t(RSC.VIEWER_OCR_UNSCANNED_STATUS)}</Typography>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-              <Button variant="outlined" onClick={pageOcrModel.scanPage}>{t(RSC.VIEWER_OCR_SCAN_BUTTON)}</Button>
-              <Button variant="outlined" disabled={blocked}
-                onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button>
-            </Box>
-          </Box>
-        ) : null}
+        {state.status === 'unscanned' && (!speech ? <PageScanOptions configured={state.configured} /> :
+          <Button sx={{ alignSelf: 'flex-start', textTransform: 'none' }} onClick={() => pageOcrModel.selectTab('ocr')}>
+            {t(RSC.VIEWER_SPEECH_NEEDS_TEXT)}
+          </Button>)}
         {state.status === 'failed' && state.during === 'lookup' ? (
           <DismissibleAlert severity="warning">{t('ocrFailed', { reason })}</DismissibleAlert>
         ) : null}
@@ -201,22 +207,26 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, translationEnabled
         {canMarkBlank ? <Button size="small" sx={{ alignSelf: 'flex-start', mt: 1 }} disabled={blocked}
           onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button> : null}
         {editing && <OcrEditor />}
-        {state.status === 'ready' && showSpeech && !confirming ? <PageSpeechScriptPanel /> : null}
       </>}
-      {!translating && <PageSpeechAlert />}
+      {speech && <PageSpeechAlert />}
     </Box>
-    {!translating && showSpeech && !confirming && <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', minHeight: 36,
-      pl: 1, pr: 3, py: .25, columnGap: .5, borderTop: 1, borderColor: 'divider',
+  </ViewerPopupFrame>;
+}
+
+function SpeechToolbar({ following, onPage }: { following: boolean; onPage: (page: number) => void }) {
+  useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getPanelVersion, pageSpeechScriptModel.getPanelVersion);
+  if (!pageSpeechScriptModel.value?.sentences?.length) return null;
+  return <Box dir="ltr" data-testid="page-speech-toolbar" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center',
+      px: 1.5, py: .75, columnGap: .5, borderBottom: 1, borderColor: 'divider',
       '@container page-ocr (max-width: 460px)': { flexWrap: 'wrap' } }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: .5, minWidth: 0, flex: 1,
         '@container page-ocr (max-width: 460px)': { flexBasis: '100%' } }}>
-        <PageSpeechButton following={continuingSpeech} onPage={onPage} />
-        {(summary || state.status === 'ready') && <PageSpeechProgressBoxes summary={summary} onPage={onPage} />}
-        <PageSpeechProgress summary={summary} />
+        <PageSpeechButton following={following} onPage={onPage} />
+        <PageSpeechProgressBoxes onPage={onPage} />
+        <PageSpeechProgress />
       </Box>
       <PageSpeechSettings />
-    </Box>}
-  </ViewerPopupFrame>;
+    </Box>;
 }
 
 const OcrEditor = memo(function OcrEditor() {

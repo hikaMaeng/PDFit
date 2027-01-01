@@ -34,7 +34,7 @@ test('narration candidates omit figure labels, wrapped captions, tables and nest
     assert.throws(() => readPageSpeechSelection(bad, candidates), /sentence IDs/);
   }
   const body = 'Figure 2 shows  why it works. 원래 표기와 오탈쟈도 그대로다!\n그림 10.13 에서 보이는 수치다.';
-  const literal = ['Figure 2 shows  why it works.', '원래 표기와 오탈쟈도 그대로다!', '그림 10.13 에서 보이는 수치다.'];
+  const literal = ['Figure 2 shows why it works.', '원래 표기와 오탈쟈도 그대로다!', '그림 10.13 에서 보이는 수치다.'];
   assert.deepEqual(pageSpeechCandidates(body), literal);
   assert.deepEqual(readPageSpeechSelection('{"sentences":[1,2,3]}', literal), literal);
   assert.match(pageSpeechMessages(literal)[0].content, /Do not summarize, rewrite/);
@@ -531,6 +531,7 @@ async function setupPreparation(t) {
     return reply.promise;
   });
   pageOcrModel.open(input.folder, input.filename, 1, 1);
+  pageOcrModel.selectTab('speech');
   await new Promise(setImmediate);
   assert.equal(pageSpeechScriptModel.getHasScript(), false);
   return calls;
@@ -872,4 +873,17 @@ test('green line clicks rebuild the queue, start with one line and keep absolute
   assert.equal(playback(0), undefined);
   assert.equal(playback(1), 'playing');
   assert.equal(pageSpeechModel.getLine(scriptRevision, 0).synthesis, 'received');
+});
+
+test('script repairs spacing, drops the final printed folio and rejects altered words or punctuation', () => {
+  const body = '생성할 수 있다.이러한 업데이트와  반복 과정이다 .\n대형 모델연구는 중요하다.비즈니스가 바뀐다.';
+  const expected = ['생성할 수 있다.', '이러한 업데이트와 반복 과정이다.', '대형 모델연구는 중요하다.', '비즈니스가 바뀐다.'];
+  for (const footer of ['210 Difusion Model:생성형 AI 모델의 이론과 응용', '210 ___ Diffusion Model: 생성형 AI 모델의 이론과 응용', 'Diffusion Model: 생성형 AI 모델의 이론과 응용 210', '8장 확산 모델링의 미래- GPT와 대형 모델 215']) {
+    assert.deepEqual(pageSpeechCandidates(body + '\n' + footer), expected);
+  }
+  assert.deepEqual(pageSpeechCandidates('512개이며,문맥은 1,024이다.'), ['512개이며, 문맥은 1,024이다.']);
+  assert.deepEqual(pageSpeechCandidates('본문이다.\n210 개의 데이터가 있다.'), ['본문이다.', '210 개의 데이터가 있다.']);
+  assert.deepEqual(readPageSpeechSelection(JSON.stringify({ sentences: [1, 2, 3, 4], spacing: {
+    1: '삭제', 2: '이러한 업데이트와 반복 과정이다!', 3: '대형 모델 연구는 중요하다.',
+  } }), expected), [expected[0], expected[1], '대형 모델 연구는 중요하다.', expected[3]]);
 });
