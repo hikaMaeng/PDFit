@@ -239,18 +239,20 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   useEffect(() => {
     const reload = () => void loadBooks(true);
     window.addEventListener('tag-added', reload);
+    if (tagName) window.addEventListener('book-tags-changed', reload);
     if (untagged) {
       window.addEventListener(UNTAGGED_CHANGED_EVENT, reload);
       window.addEventListener('tags-changed', reload);
     }
     return () => {
       window.removeEventListener('tag-added', reload);
+      if (tagName) window.removeEventListener('book-tags-changed', reload);
       if (untagged) {
         window.removeEventListener(UNTAGGED_CHANGED_EVENT, reload);
         window.removeEventListener('tags-changed', reload);
       }
     };
-  }, [untagged, loadBooks]);
+  }, [untagged, loadBooks, tagName]);
 
   useEffect(() => {
     if (untagged) return;

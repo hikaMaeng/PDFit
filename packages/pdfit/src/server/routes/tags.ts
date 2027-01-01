@@ -69,7 +69,7 @@ export type AutomaticTagDocument = { filename: string; driveFileId?: string; ass
 export type AutomaticTagUsage = (request: Request, documents: AutomaticTagDocument[]) => Promise<{ finish(successful: AutomaticTagDocument[]): Promise<void> }>;
 
 export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, suggestBookTags?: BookTagSuggestionProvider,
-  automaticTagUsage?: AutomaticTagUsage, autoTagConcurrency?: () => number): Router {
+  automaticTagUsage?: AutomaticTagUsage, autoTagConcurrency?: () => number, notifyChange?: () => void): Router {
   const router = Router();
 
   router.get('/', async (req: Request, res: Response) => {
@@ -221,6 +221,7 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
     try {
       const metadataStore = await resolveMetadataStore(metadataStoreResolver, req);
       await metadataStore.addTag(req.params.folder, req.params.filename, tag.trim(), driveFileId);
+      if (res.locals.libraryApi) notifyChange?.();
       res.json({ ok: true });
     } catch (error) {
       res.status(500).json({ error: String(error) });
@@ -381,6 +382,7 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
       const metadataStore = await resolveMetadataStore(metadataStoreResolver, req);
       const driveFileId = typeof req.query.driveFileId === 'string' ? req.query.driveFileId : undefined;
       await metadataStore.removeTag(req.params.folder, req.params.filename, req.params.tag, driveFileId);
+      if (res.locals.libraryApi) notifyChange?.();
       res.json({ ok: true });
     } catch (error) {
       res.status(500).json({ error: String(error) });

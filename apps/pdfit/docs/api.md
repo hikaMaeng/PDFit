@@ -3,10 +3,55 @@
 ## Browser routes
 
 * `/` — library service UI
-* `/settings` — AI server settings UI (no database settings: the image embeds PostgreSQL)
+* `/settings?tab=api` — personal tokens and curl examples for the library API
 * `/viewer` — dedicated PDF viewer UI
 * `/tag-index` — tag "Index" page: one masonry card per tag listing its book titles
 * `/recent-books` — the sidebar's "Recently added" collection
+
+## Library API for scripts
+
+Sign in, open **Settings → API**, name the token and copy it before closing the panel.
+**Test connection** lists folders without a session cookie. Each token lasts 90 days and
+can read the catalog and change or delete PDFs in the issuing account. Revoking a token
+blocks subsequent requests. It does not cancel a file operation already in the queue.
+
+Set `PDFIT_TOKEN` in your environment. Replace the example host with your PDFit host.
+Use HTTPS outside local development. Keep tokens out of URLs, logs and source files.
+
+```sh
+curl -H "Authorization: Bearer $PDFIT_TOKEN" https://pdfit.example/api/v1/folders
+```
+
+All paths below start with `/api/v1`. URL-encode each path parameter and query value.
+For example, use `Books%2F2027` in a URL and `Books/2027` in JSON. Use the returned
+folder name for the root. Send JSON with `Content-Type: application/json`.
+
+| Method and path | Input and result |
+| --- | --- |
+| GET /folders | Folder list with names and PDF counts |
+| POST /folders | `{"name":"Books"}` or `{"parent":"Books","name":"2027"}`. Returns the saved folder. |
+| GET /folders/:folder/files | File names, sizes and modification times |
+| POST /folders/:folder/files | Multipart field `files`, repeated for multiple PDFs. Returns the saved files. A matching name can replace a file. |
+| PUT /covers/image | Query `folder`, `filename`, `source=upload`. Send JPEG, PNG or WebP bytes as `application/octet-stream` (8 MiB, 24 MP maximum). Returns the cover version. |
+| DELETE /covers | Query `folder` and `filename`. Restores the first page and returns `removed`. |
+| GET /tags/book/:folder/:filename | Tag names on this PDF |
+| POST /tags/book/:folder/:filename | `{"tag":"read"}` adds one tag and keeps the rest. |
+| DELETE /tags/book/:folder/:filename/:tag | Detaches one tag from this PDF. |
+| PATCH /folders/files/rename | `{"folder":"Books","filename":"sample.pdf","newName":"guide.pdf"}`. Returns the updated file. |
+| POST /folders/move | `{"fromFolder":"Books","toFolder":"Archive","filename":"guide.pdf"}`. Use an existing destination folder. |
+| DELETE /folders/:folder/files/:filename | Deletes one PDF and its associated data. |
+
+Uploads use the same catalog commit and registration triggers as browser uploads.
+Rename, move and delete return after the database commit. A worker finishes the disk
+operation. Check the current names before retrying a conflict (`409`). An expired,
+revoked or missing credential returns `401`. Tokens cannot download files, delete
+whole folders, change settings, issue tokens or control Google Drive.
+
+The browser manages tokens at `/api/settings/api-tokens` with a signed-in session.
+GET lists active names, IDs and dates. POST accepts `{"name":"scanner"}` and returns
+`{info,token}` once. DELETE /:id revokes a token. The account database stores a digest
+and metadata. The server validates the account signature and checks the digest and
+expiry on every request.
 
 ## Server routes
 

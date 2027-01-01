@@ -65,7 +65,7 @@ import { bookClipCountModel } from '../model/bookClipCountModel.js';
 import { bookCommentCountModel } from '../components/book-comments/countModel.js';
 import type { PdfitLanguage } from '../model/languagePreference.js';
 import { distinctTagColor } from '../../shared/tagColor.js';
-import { UNTAGGED_CHANGED_EVENT, UNTAGGED_PATH } from '../model/untagged.js';
+import { UNTAGGED_PATH } from '../model/untagged.js';
 import { FAVORITES_PATH } from '../model/favorites.js';
 import { RECENT_BOOKS_CHANGED_EVENT, RECENT_BOOKS_PATH } from '../model/recentBooks.js';
 import { favoritesModel } from '../model/favoritesModel.js';
@@ -516,10 +516,9 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           if (recentBooks) window.dispatchEvent(new Event(RECENT_BOOKS_CHANGED_EVENT));
         }
         if (event.data === 'tags-changed') {
-          void loadTags();
-          window.dispatchEvent(new Event(UNTAGGED_CHANGED_EVENT));
-          // 태그가 지워지면 폴더 소속도 서버에서 함께 지워진다.
-          void tagFoldersModel.load();
+          // External callers have no optimistic mutation in this window.
+          window.dispatchEvent(new Event('tags-changed'));
+          window.dispatchEvent(new Event('book-tags-changed'));
         }
         if (event.data === 'tag-folders-changed') {
           void tagFoldersModel.load();

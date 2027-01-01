@@ -5,7 +5,7 @@ import multer from 'multer';
 import { Router, type Request, type Response } from 'express';
 import { DestinationFileExistsError, sanitizeName, UPLOAD_STAGING_PREFIX } from '../services/filesystem.js';
 import { isFolderOrChild, isLibraryFolderPath, normalizeNewFolderName, parentLibraryFolder, type FolderInfo } from '../../common/protocol/library-folder/index.js';
-import { FILE_RENAME_PATH, parseRenamePdfRequest } from '../../common/protocol/file-rename/index.js';
+import { FILE_RENAME_PATH, isValidPdfFilename, parseRenamePdfRequest } from '../../common/protocol/file-rename/index.js';
 import { LIBRARY_VOLUME_COOLDOWN_MS, LibraryOfflineError } from '../services/libraryVolume.js';
 import { LibraryFileOperationError, type LibraryFileOperations } from '../services/libraryFileOperations.js';
 import type { FilesystemService } from '../services/types.js';
@@ -49,8 +49,13 @@ function createUpload(
       },
       filename: (_req, _file, callback) => callback(null, `${UPLOAD_STAGING_PREFIX}${randomUUID()}.part`),
     }),
-    fileFilter: (_req, file, callback) => {
-      callback(null, path.extname(file.originalname).toLowerCase() === '.pdf');
+    fileFilter: (req, file, callback) => {
+      const pdf = path.extname(file.originalname).toLowerCase() === '.pdf';
+      if (!pdf && req.res?.locals.libraryApi) {
+        callback(new multer.MulterError('LIMIT_UNEXPECTED_FILE', file.fieldname));
+        return;
+      }
+      callback(null, pdf);
     },
     limits: { fileSize: maxUploadBytes },
   });
@@ -424,6 +429,12 @@ export function createFoldersRouter(
       }
       const folder = req.params.name;
       const staged = new Set(files.map((file) => file.path));
+      const discardStaged = async () => {
+        await Promise.allSettled([...staged].map((file) => filesystem.volume.run(async () => {
+          await filesystem.checkLocalPath?.(file, true);
+          await fs.promises.unlink(file);
+        })));
+      };
       const persist = async () => {
         const books = new Map<string, BookRecord>();
         for (const file of files) {
@@ -450,6 +461,22 @@ export function createFoldersRouter(
         return [...books.values()];
       };
       try {
+        // Browser uploads already check this signature before sending. API
+        // clients skip that step, so validate the entire batch before saving.
+        if (res.locals.libraryApi) {
+          for (const file of files) {
+            const valid = await filesystem.volume.run(async () => {
+              await filesystem.checkLocalPath?.(file.path);
+              const handle = await fs.promises.open(file.path, 'r');
+              try {
+                const header = Buffer.alloc(5);
+                await handle.read(header, 0, 5, 0);
+                return isValidPdfFilename(uploadedFilename(file)) && header.equals(Buffer.from('%PDF-'));
+              } finally { await handle.close(); }
+            });
+            if (!valid) throw new LibraryFileOperationError(400, 'Invalid PDF.');
+          }
+        }
         const books = await withPaths(files.map((file) => ({ folder, filename: uploadedFilename(file) })),
           () => metadataMutation?.commitUpload ? metadataMutation.commitUpload(persist) : persist());
         if (!metadataMutation?.commitUpload) {
@@ -457,14 +484,11 @@ export function createFoldersRouter(
           notifyChange?.('folders-changed');
         }
         for (const book of books) chunks?.enqueue(book);
+        await discardStaged();
         res.json(books.map((book) => ({ name: book.filename, size: book.size, modifiedAt: book.modified_at })));
       } catch (error) {
+        await discardStaged();
         fail(res, error, 500);
-      } finally {
-        await Promise.allSettled([...staged].map((file) => filesystem.volume.run(async () => {
-          await filesystem.checkLocalPath?.(file, true);
-          await fs.promises.unlink(file);
-        })));
       }
     },
   );

@@ -123,7 +123,8 @@ export function createPdfitMetadataRouterMounts(
 ): PdfitServerRouterMount[] {
   return [
     { path: '/api/progress', router: createProgressRouter(metadataStore) },
-    { path: '/api/tags', router: createTagsRouter(metadataStore, suggestBookTags, automaticTagUsage, autoTagConcurrency) },
+    { path: '/api/tags', router: createTagsRouter(metadataStore, suggestBookTags, automaticTagUsage, autoTagConcurrency,
+      () => eventBus.emit('change', 'tags-changed')) },
     createFavoritesMount(metadataStore, eventBus),
     { path: TAG_FOLDERS_PATH, router: createTagFoldersRouter(metadataStore, eventBus) },
     { path: SEARCH_PATH, router: createSearchRouter(metadataStore) },

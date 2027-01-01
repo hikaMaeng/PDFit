@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./common/protocol/library-api": {
+      "types": "./dist/common/protocol/library-api/index.d.ts",
+      "default": "./dist/common/protocol/library-api/index.js"
+    },
     "./common/protocol/book-sharing": {
       "types": "./dist/common/protocol/book-sharing/index.d.ts",
       "default": "./dist/common/protocol/book-sharing/index.js"

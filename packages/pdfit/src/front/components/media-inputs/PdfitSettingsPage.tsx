@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Tab, Tabs, Typography } from '@mui/material';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
+import ApiOutlinedIcon from '@mui/icons-material/ApiOutlined';
 import TuneIcon from '@mui/icons-material/Tune';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
@@ -16,14 +17,15 @@ interface PdfitSettingsPageProps {
   aiSettings?: ReactNode;
   policySettings?: { label: string; content: ReactNode };
   mcpSettings?: { label: string; content: ReactNode };
+  apiSettings?: { label: string; content: ReactNode };
 }
 
-export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, policySettings, mcpSettings }: PdfitSettingsPageProps) {
+export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, policySettings, mcpSettings, apiSettings }: PdfitSettingsPageProps) {
   const { t } = usePdfitI18n();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
   const tabs = ['media', ...(aiSettings ? ['ai'] : []), ...(policySettings ? ['policy'] : []), ...(mcpSettings ? ['mcp'] : []),
-    ...(accountSettings ? ['account'] : [])];
+    ...(apiSettings ? ['api'] : []), ...(accountSettings ? ['account'] : [])];
   const tab = requested && tabs.includes(requested) ? requested : accountSettings ? 'account' : aiSettings ? 'ai' : 'media';
   return <Box>
     <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 2, mb: 1 }}>
@@ -45,6 +47,8 @@ export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, po
           icon={<TuneIcon fontSize="small" />} iconPosition="start" label={policySettings.label} />}
         {mcpSettings && <Tab value="mcp" id="settings-tab-mcp" aria-controls="settings-panel-mcp"
           icon={<ExtensionOutlinedIcon fontSize="small" />} iconPosition="start" label={mcpSettings.label} />}
+        {apiSettings && <Tab value="api" id="settings-tab-api" aria-controls="settings-panel-api"
+          icon={<ApiOutlinedIcon fontSize="small" />} iconPosition="start" label={apiSettings.label} />}
         <Tab value="media" id="settings-tab-media" aria-controls="settings-panel-media"
           icon={<MicOutlinedIcon fontSize="small" />} iconPosition="start" label={t(RSC.SETTINGS_MEDIA_MICROPHONE_LABEL)} />
       </Tabs>
@@ -60,6 +64,9 @@ export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, po
     </Box>}
     {mcpSettings && <Box role="tabpanel" hidden={tab !== 'mcp'} id="settings-panel-mcp" aria-labelledby="settings-tab-mcp" sx={{ pt: 3 }}>
       {tab === 'mcp' && mcpSettings.content}
+    </Box>}
+    {apiSettings && <Box role="tabpanel" hidden={tab !== 'api'} id="settings-panel-api" aria-labelledby="settings-tab-api" sx={{ pt: 3 }}>
+      {tab === 'api' && apiSettings.content}
     </Box>}
     <Box role="tabpanel" hidden={tab !== 'media'} id="settings-panel-media" aria-labelledby="settings-tab-media" sx={{ pt: 3 }}>
       {tab === 'media' && <MediaInputsSettings />}

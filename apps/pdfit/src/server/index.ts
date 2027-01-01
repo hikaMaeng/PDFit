@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { postBoard, serveCommentPost, createPdfitServer, createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
 import { createFreeAuth } from './auth/index.js';
+import { LIBRARY_API, TOKEN_PATH } from '@pdfit/pdfit/common/protocol/library-api';
+import { libraryRouter } from './library-api/router.js';
+import { tokenSettings } from './library-api/tokens.js';
 import { readSettingsGrants } from './accounts/settings.js';
 import { accountDeletion } from './accounts/deletion.js';
 import { createAccountScopeRegistry } from './accounts/index.js';
@@ -39,6 +42,7 @@ const registry = createAccountScopeRegistry({
 type Workspace = Awaited<ReturnType<typeof createAccountWorkspace>>;
 interface MountedWorkspace {
   workspace: Workspace;
+  tokens: ReturnType<typeof tokenSettings>;
   release: () => void;
   readers: number;
   used: number;
@@ -179,7 +183,8 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
             return [];
           },
         });
-        return { workspace, release: lease.release, readers: 1, used: Date.now() };
+        const tokens = tokenSettings(lease.scope.pool, accountId, secrets.secret);
+        return { workspace, tokens, release: lease.release, readers: 1, used: Date.now() };
       } catch (error) {
         workspaces.delete(accountId);
         await index.stop();
@@ -239,6 +244,17 @@ const app = createPdfitServer({
         error => { if (error && !res.headersSent) res.sendStatus(404); });
     });
     server.use(traceReader);
+    server.use(LIBRARY_API, libraryRouter({
+      secret: secrets.secret, acquire: registry.acquire,
+      async open(accountId, tokenId, res) {
+        const mounted = await workspaceFor(accountId);
+        if (trackWorkspaceRequest(accountId, mounted, res, 'api:' + tokenId)) return mounted.workspace.router;
+      },
+    }));
+    server.use((req, res, next) => {
+      if (/^Bearer +pdfit_/i.test(req.get('authorization') ?? '')) { res.sendStatus(403); return; }
+      next();
+    });
     auth.mount(server);
     server.get(/^\/post\/[0-9a-f-]{36}$/, (_req, res, next) => {
       res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer',
@@ -300,7 +316,8 @@ const app = createPdfitServer({
         const mounted = await workspaceFor(session.accountId);
         readerMark('workspace');
         if (!trackWorkspaceRequest(session.accountId, mounted, res, session.sessionId)) return;
-        if (!res.destroyed) mounted.workspace.router(req, res, next);
+        if (req.path.toLowerCase().startsWith(TOKEN_PATH)) mounted.tokens(req, res, next);
+        else if (!res.destroyed) mounted.workspace.router(req, res, next);
       })().catch((error: unknown) => {
         console.error('[pdfit account]', error instanceof Error ? error.message : 'operation failed');
         if (!res.headersSent) res.status(statusFor(error)).json({ error: 'ACCOUNT_UNAVAILABLE' });
