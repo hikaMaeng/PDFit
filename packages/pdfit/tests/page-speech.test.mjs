@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import express from 'express';
 import { createPageSpeechRouter } from '../dist/server/page-speech/router.js';
+import { createViewerAiRouter } from '../dist/server/services/viewerAi.js';
 import { hasLegacySpeechBoundaries, pageSpeechCandidates, pageSpeechMessages, readPageSpeechSelection, splitPageSpeechText } from '../dist/server/page-speech/prompt.js';
 import { streamPageSpeech } from '../dist/server/page-speech/synthesis.js';
 import { AiModelQueue } from '../dist/server/services/aiModelQueue.js';
@@ -215,7 +216,10 @@ test('the script client distinguishes a broken gateway from selection errors and
     stream(data),
     stream('data: bad\n\n'),
   ];
-  t.mock.method(globalThis, 'fetch', async (_, options) => {
+  const paths = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    paths.push(url.split('/').at(-1));
+    if (url.endsWith('/status')) return Response.json({ code: 'speech_failed' }, { status: 502 });
     assert.equal(options.headers.Accept, 'text/event-stream');
     return replies.shift();
   });
@@ -225,6 +229,88 @@ test('the script client distinguishes a broken gateway from selection errors and
   assert.deepEqual(await prepare(), { error: 'extraction_failed' });
   for (let i = 0; i < 3; i++) assert.deepEqual(await prepare(), { error: 'script_unavailable' });
   assert.equal(replies.length, 0);
+  assert.deepEqual(paths, ['script', 'script', 'script', 'script', 'status', 'script', 'status', 'script']);
+});
+
+test('a lost done event recovers only the saved script for the same PDF and OCR revision', async t => {
+  const scriptRevision = randomUUID();
+  const saved = { sentences, scriptRevision, lineIds: sentences.map(() => randomUUID()), audioReady: [] };
+  const partial = { type: 'script', script: { ...saved, sentences: ['Unconfirmed.', 'Draft.'], cached: false } };
+  const replies = [saved, { sentences: null, scriptRevision: randomUUID() }, { code: 'changed' }];
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url.split('/').at(-1), init.headers['X-Pdfit-Page-Revision'], JSON.parse(init.body)]);
+    if (url.endsWith('/status')) {
+      const body = replies.shift();
+      return Response.json(body, { status: body.code ? 409 : 200 });
+    }
+    return new Response('data: ' + JSON.stringify(partial) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const prepare = () => fetchPageSpeechScript(input, 'pdf-version', new AbortController().signal);
+  assert.deepEqual(await prepare(), { script: { ...saved, cached: true } });
+  assert.deepEqual(await prepare(), { error: 'script_unavailable' });
+  assert.deepEqual(await prepare(), { error: 'changed' });
+  assert.deepEqual(calls, Array(3).fill(['script', 'status']).flat().map(path => [path, 'pdf-version', input]));
+});
+
+test('a viewer reconnects to one active selection after the HTTP stream disconnects', { timeout: 8000 }, async t => {
+  const app = express();
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const viewer = randomUUID();
+  let selections = 0, saves = 0;
+  const paths = [];
+  app.use(express.json(), createViewerAiRouter());
+  app.use('/api/ocr/page/speech', createPageSpeechRouter({
+    getCachedPage: async () => ({ revision, text: original, source: 'vision' }),
+    getPageSpeechScript: async () => ({ sentences: null, scriptRevision: null }),
+    savePageSpeechScript: async (_f, _n, _i, _r, _s, sentences) => { saves++; return { sentences, scriptRevision: randomUUID() }; },
+  }, {
+    resolveModel: async () => ({ baseUrl: 'http://fixture/v1', model: 'selector' }),
+    resolveSpeech: async () => null,
+    request: async (_url, { signal }) => {
+      selections++;
+      started.resolve();
+      await finish.promise;
+      signal.throwIfAborted();
+      return Response.json({ choices: [{ message: { content: '{"sentences":[2,3]}' } }] });
+    },
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { finish.resolve(); server.close(); server.closeAllConnections(); });
+  await once(server, 'listening');
+  const http = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    paths.push(path.split('/').at(-1));
+    const response = await http('http://127.0.0.1:' + server.address().port + path,
+      { ...init, headers: { ...init.headers, 'X-PDFit-Viewer': viewer } });
+    if (paths.length === 1) {
+      await started.promise;
+      await response.body.cancel();
+      throw new TypeError('connection lost');
+    }
+    if (paths.length === 3) finish.resolve();
+    return response;
+  });
+  const result = await fetchPageSpeechScript(input, null, new AbortController().signal);
+  assert.deepEqual(result.script?.sentences, sentences);
+  assert.deepEqual(paths, ['script', 'status', 'script']);
+  assert.equal(selections, 1);
+  assert.equal(saves, 1);
+});
+
+test('gateway recovery stops after one retry, and cancellation prevents further work', async t => {
+  const calls = [];
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url.split('/').at(-1));
+    if (calls.length === 5) controller.abort();
+    return url.endsWith('/status') ? Response.json({ sentences: null, scriptRevision: null })
+      : new Response('Bad Gateway', { status: 502 });
+  });
+  const prepare = () => fetchPageSpeechScript(input, null, controller.signal);
+  assert.deepEqual(await prepare(), { error: 'script_unavailable' });
+  await assert.rejects(prepare(), { name: 'AbortError' });
+  assert.deepEqual(calls, ['script', 'status', 'script', 'status', 'script']);
 });
 
 test('line audio survives restart and insertion; editing, clearing and OCR deletion invalidate only the intended files', async (t) => {

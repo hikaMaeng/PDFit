@@ -423,8 +423,14 @@ request and returns `{ sentences, scriptRevision, cached, lineIds, audioReady }`
 The viewer sends `Accept: text/event-stream` to receive keep-alive comments every
 15 seconds while it waits. The server sends a `script` event followed by `done`,
 or an `error` event. Other clients still receive JSON. The viewer accepts a script
-from a stream only after `done`. It reports `script_unavailable` for incomplete
-streams or unrecognized gateway responses and preserves explicit server error codes.
+from a stream only after `done`. If the connection drops, the stream ends early,
+or a gateway returns 502, 503 or 504 without a PDFit error code, the viewer checks
+`/script/status` for the same PDF and OCR revision. It uses the saved script when
+available. If no script arrived and the status has no script revision, the viewer
+retries once. The server keeps the selection alive for five seconds after a viewer
+stream disconnects so a retry can share the work. Closing the viewer cancels its
+request immediately. Explicit server errors pass through without a retry.
+If recovery fails, the viewer reports `script_unavailable`.
 `POST /api/ocr/page/speech/script/status` reads the same fields except `cached`
 without preparing a script. `sentences` and `scriptRevision` are nullable when no script exists.
 `lineIds` aligns with `sentences`. `audioReady` lists the line IDs cached for the configured voice.

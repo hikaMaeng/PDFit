@@ -22,30 +22,55 @@ export async function managePageSpeechScript(
 
 export async function fetchPageSpeechScript(input: PageSpeechRequest, fileRevision: string | null | undefined, signal: AbortSignal) {
   const disconnected = { error: 'script_unavailable' } as const;
+  // A lost response can leave a complete script in storage or a selection still in flight.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    signal.throwIfAborted();
+    const result = await requestScript(input, fileRevision, signal);
+    if (!('receivedScript' in result)) return result;
+    // Give the network a moment to reconnect within the server's five-second grace period.
+    if (!result.receivedScript && attempt === 0) await new Promise(resolve => setTimeout(resolve, 750));
+    signal.throwIfAborted();
+    const status = await managePageSpeechScript(input, fileRevision, 'status', signal).catch(() => null);
+    signal.throwIfAborted();
+    if (!status) return disconnected;
+    if (status.error) return status.error === 'speech_failed' ? disconnected : { error: status.error };
+    const saved = parsePageSpeechScript({ ...status.script, cached: true });
+    if (saved) return { script: saved };
+    // Do not recreate a script deleted after the server sent it.
+    if (result.receivedScript || status.script.scriptRevision) break;
+  }
+  return disconnected;
+}
+
+async function requestScript(input: PageSpeechRequest, fileRevision: string | null | undefined, signal: AbortSignal) {
+  let script: PageSpeechScript | undefined;
   try {
     const response = await fetch(PAGE_SPEECH_SCRIPT_PATH, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_EVENT_STREAM, ...pageRevisionHeaders(fileRevision) },
       body: JSON.stringify(input), signal,
     });
     if (response.ok && response.body && response.headers.get('content-type')?.startsWith(AI_MODEL_EVENT_STREAM)) {
-      let script: PageSpeechScript | undefined;
       for await (const data of readServerSentData(response.body, signal)) {
         const event = parsePageSpeechEvent(JSON.parse(data));
         if (event?.type === 'error') return { error: event.code } as const;
         if (event?.type === 'done' && script) return { script } as const;
-        if (event?.type !== 'script' || script) break;
+        if (event?.type !== 'script' || script) return { error: 'script_unavailable' } as const;
         script = event.script;
       }
-      return disconnected;
+      return { receivedScript: !!script };
     }
     // Older servers and errors raised before opening the stream use JSON.
-    const body: unknown = await response.json();
-    const script = response.ok && parsePageSpeechScript(body);
-    if (script) return { script } as const;
-    return { error: parsePageSpeechError(body) ?? 'script_unavailable' } as const;
-  } catch {
+    const body: unknown = await response.json().catch(() => null);
     signal.throwIfAborted();
-    return disconnected;
+    const json = response.ok && parsePageSpeechScript(body);
+    if (json) return { script: json } as const;
+    const code = parsePageSpeechError(body);
+    if (!code && [502, 503, 504].includes(response.status)) return { receivedScript: false };
+    return { error: code ?? 'script_unavailable' } as const;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof SyntaxError) return { error: 'script_unavailable' } as const;
+    return { receivedScript: !!script };
   }
 }
 

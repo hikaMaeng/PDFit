@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { viewerRequestSignal } from '../services/viewerAi.js';
+import { viewerAiSignal, viewerRequestSignal } from '../services/viewerAi.js';
 import { Router, type Request, type Response } from 'express';
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
 import { parseOcrPage } from '../../common/protocol/ocr/index.js';
@@ -151,7 +151,14 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
     const { folder, filename, pageIndex, revision } = input;
     const client = new AbortController();
     const clientSignal = viewerRequestSignal(req, client.signal);
-    const disconnect = () => client.abort();
+    let expiry: NodeJS.Timeout | undefined;
+    const disconnect = () => {
+      // Let a viewer reconnect to the same planner entry. Closing the viewer still aborts immediately.
+      if (scriptOnly && stream && viewerAiSignal(req)) {
+        expiry = setTimeout(() => client.abort(), 5000);
+        expiry.unref();
+      } else client.abort();
+    };
     res.once('close', disconnect);
     let failure: PageSpeechError = 'extraction_failed';
     try {
@@ -169,7 +176,9 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       if (!scriptOnly || req.get('Accept') === AI_MODEL_EVENT_STREAM) {
         stream = openEventStream<PageSpeechEvent>(res, AI_MODEL_EVENT_STREAM);
       }
-      const script = await withAudioStatus(saved ?? await plan(input, page!.text, clientSignal), scriptOnly ? undefined : speech);
+      const planned = saved ?? await plan(input, page!.text, clientSignal);
+      if (scriptOnly && (res.destroyed || clientSignal.aborted)) return;
+      const script = await withAudioStatus(planned, scriptOnly ? undefined : speech);
       if (!saved && (await read())?.revision !== revision) { fail(409, 'changed'); return; }
       if (!stream) { res.json(script); return; }
       if (!speech) {
@@ -232,6 +241,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       }
       fail(502, failure);
     } finally {
+      clearTimeout(expiry);
       stream?.close();
       res.off('close', disconnect);
     }
