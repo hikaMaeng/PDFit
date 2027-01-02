@@ -39,7 +39,9 @@ server to pause all calls without losing your selections. See the
 
 ## Local library folders
 
-In the local, USB, or SMB library, use **Create folder** in the sidebar to add a top-level folder. Open that folder and use **Create folder** in its header to add a subfolder. The subfolder appears under its parent in the sidebar and in the parent's folder list. Open it from either place. Select the parent's name in the subfolder header to go back.
+Open the library root and select **Add folder** to create a top-level folder. PDFit opens the new folder. Its header lists **Upload**, **Refresh**, **Add folder**, **Edit** and **Delete**. **Edit** changes the folder name. The library root cannot be renamed or deleted.
+
+Use **Add folder** inside a top-level folder to create a subfolder. Open the subfolder from the sidebar or its parent's list. Select the parent name to go back. Subfolders cannot contain another level of folders.
 
 PDFit indexes PDFs in the library root, in top-level folders, and one level below them. Each folder's document count includes the PDFs stored directly in that folder. [Folder API](api.md#server-routes)
 
@@ -126,9 +128,7 @@ add a folder to the sidebar. PDFs in a Drive folder open with read-only access.
 to 30 books from across the library, newest registrations first, in list or
 cover view. Use **Refresh** to include PDFs copied directly to the library.
 
-Use **Create folder** in **Folders** to add a directory. PDFit selects it in
-the sidebar as soon as the server confirms creation and scrolls the row into
-view if needed. Folder names appear as saved in the sidebar, folder page,
+Folder names appear as saved in the sidebar, folder page,
 move dialog, document list, clip collection, and viewer in every interface language.
 
 ## npm installation
@@ -162,17 +162,17 @@ document. A recent tag you already applied to the document appears disabled.
 
 ## Edit a tag
 
-In the sidebar, select a tag or point at its row, then choose the pencil button. The same button is available inside tag folders and on touch screens. Edit the name, choose a color or icon, and save. The tag keeps its PDF links and folder memberships. An existing tag name produces a conflict so you can choose a different name.
+Select a tag in the sidebar and choose **Edit tag** in the page header. Edit the name, choose a color or icon, and save. The tag keeps its PDF links and folder memberships. An existing tag name produces a conflict so you can choose a different name.
 
 ## Delete a tag
 
-Use **Delete tag** on the [sidebar tag row](../../../packages/pdfit/src/front/layout/LNB.tsx#confirmDeleteItem) and confirm. If you are still viewing that tag when deletion succeeds, PDFit opens Home. If you have already switched pages, PDFit keeps that page. Documents without tags move into **Untagged**, and its sidebar count refreshes immediately.
+Use **Delete tag** in the [tag page header](../../../packages/pdfit/src/front/pages/TagHeaderActions.tsx) and confirm. If you are still viewing that tag when deletion succeeds, PDFit opens Home. If you have already switched pages, PDFit keeps that page. Documents without tags move into **Untagged**, and its sidebar count refreshes immediately.
 
 ## Tag folders
 
 Use the pencil beside a tag folder to change its name or icon color. Use **Default color** to restore the theme color. The up and down arrows swap the folder with its neighbor. The library remembers the order after reload. [Tag folder controls](../../../packages/pdfit/docs/usage.md#tag-folders)
 
-Drag a tag onto the folder title or anywhere in its expanded body, including the empty area and existing tag rows. An ungrouped tag has a **Move to tag folder** button beside **Delete tag**. Open the folder menu and pick a destination. The tag appears inside that folder and leaves the ungrouped list. Use **Remove from tag folder** to remove a membership.
+Drag a tag onto the folder title or anywhere in its expanded body, including the empty area and existing tag rows. You can also open a tag and choose **Move to tag folder** after **Refresh**. For a grouped tag, the same position shows **Remove from tag folder**. If the tag belongs to several folders, choose which one to leave.
 
 ## Cover view
 

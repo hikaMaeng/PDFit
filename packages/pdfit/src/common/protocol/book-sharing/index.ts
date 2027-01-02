@@ -5,9 +5,9 @@ export const SHARE_OUTGOING = '/outgoing';
 export const SHARE_RECIPIENTS = '/recipients';
 export const sharingId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export type ShareSource = { kind: 'book'; folder: string; filename: string } | { kind: 'tag'; tag: string };
+export type ShareSource = { kind: 'book'; folder: string; filename: string };
 export type ShareBooksRequest = ShareSource & { recipient: string };
-export type ShareBooksResponse = { count: number };
+export type ShareBooksResponse = { count: 1 };
 export type SharedBookProgress = { page: number | null };
 export type SharedBookProgressUpdate = { page: number };
 export type SharedBook = { id: string; name: string; from: string; fromEmail: string; size: number; versionId?: string };
@@ -31,10 +31,9 @@ function text(value: unknown, max: number): value is string {
 
 export function parseShareBooks(value: unknown): ShareBooksRequest | null {
   if (!record(value) || typeof value.recipient !== 'string' || !sharingId.test(value.recipient)) return null;
-  if (value.kind === 'book' && text(value.folder, 512) && text(value.filename, 255) && /\.pdf$/i.test(value.filename)) {
+  if (value.kind === 'book' && !('tag' in value) && text(value.folder, 512) && text(value.filename, 255) && /\.pdf$/i.test(value.filename)) {
     return { kind: 'book', recipient: value.recipient, folder: value.folder, filename: value.filename };
   }
-  if (value.kind === 'tag' && text(value.tag, 255)) return { kind: 'tag', recipient: value.recipient, tag: value.tag };
   return null;
 }
 
@@ -89,8 +88,7 @@ export function parseInbox(value: unknown): { incoming: InboxBook[] } | null {
 }
 
 export function parseShareBooksResponse(value: unknown): ShareBooksResponse | null {
-  return record(value) && typeof value.count === 'number' && Number.isSafeInteger(value.count) && value.count > 0
-    ? { count: value.count } : null;
+  return record(value) && value.count === 1 ? { count: 1 } : null;
 }
 
 export function parseSharedBookProgress(value: unknown): SharedBookProgress | null {

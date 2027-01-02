@@ -6,13 +6,15 @@ import { compareUnicode } from '../../shared/unicodeOrder.js';
 import { libraryFolderLabel, normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
 import FolderDestinationPicker from '../components/FolderDestinationPicker';
 import React, { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Box, Typography, IconButton, Button, CircularProgress, Alert, DialogTitle, DialogContent, DialogActions, useTheme } from '@mui/material';
 import { useEventCallback } from '@mui/material/utils';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import DeleteIcon from '@mui/icons-material/Delete';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import { RSC } from './resource.js';
 import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove';
 import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -49,7 +51,7 @@ function FolderPage({ folderName: requestedFolderName }: {
     const { t, ui } = usePdfitI18n();
     const theme = useTheme();
     const aiAccentColor = theme.palette.mode === 'light' ? '#b7791f' : '#f59e0b';
-    const { bookMetadataEnabled, bookResearchAccess, serverThumbnails } = usePdfitFrontConfig();
+    const { bookMetadataEnabled, bookResearchAccess, serverThumbnails, navigationGuard } = usePdfitFrontConfig();
     const { name } = useParams<{
         name: string;
     }>();
@@ -61,7 +63,26 @@ function FolderPage({ folderName: requestedFolderName }: {
     const folderEntry = libraryFoldersModel.folders.find((folder) => folder.name === folderName);
     const parent = folderEntry && localFolderParent(folderEntry);
     const subfolders = libraryFoldersModel.folders.filter((folder) => localFolderParent(folder) === folderName);
-    const [creatingSubfolder, setCreatingSubfolder] = useState(false);
+    const { pathname } = useLocation();
+    const [folderDialog, setFolderDialog] = useState<'create' | 'rename' | null>(null);
+    const deleting = libraryFoldersModel.isDeleting(folderName);
+    const canAdd = folderEntry?.isRoot || folderEntry?.canCreateSubfolder;
+    const canEdit = folderEntry && !folderEntry.isRoot;
+    const navigateFolder = (destination?: string, replace = true) => {
+        if (window.location.pathname !== pathname) return;
+        const path = destination ? `/folder/${encodeURIComponent(destination)}` : '/';
+        navigate(navigationGuard?.(path) ?? path, { replace });
+    };
+    const renameFolder = async (name: string) => {
+        const destination = parent ? `${parent}/${name}` : name;
+        if (libraryFoldersModel.folders.some(folder => folder.name === destination)) {
+            throw new Error(ui('이미 사용 중인 폴더 이름입니다.'));
+        }
+        const saved = await foldersApi.renameConfirmed(folderName, name);
+        folderLibraryModel.drop(folderName);
+        await libraryFoldersModel.load();
+        navigateFolder(saved.name);
+    };
     const [error, setError] = useState<string | null>(null);
     const folderModel = folderLibraryModel.get(folderName);
     const { files, fileTags, loading, error: loadError, tagError } = useFolderLibrary(folderName);
@@ -99,6 +120,10 @@ function FolderPage({ folderName: requestedFolderName }: {
         kind: 'folder';
         name: string;
     } | null>(null);
+    useEffect(() => {
+        setFolderDialog(null);
+        setConfirmDelete(null);
+    }, [folderName]);
     const search = useMemo(() => new LibraryControl(''), [folderName]);
     useSyncExternalStore(libraryViewPreference.subscribe, libraryViewPreference.getVersion);
     const libraryView = libraryViewPreference.view;
@@ -106,7 +131,6 @@ function FolderPage({ folderName: requestedFolderName }: {
     const [coverVersions, setCoverVersions] = useState<Record<string, number>>({});
     const sortedFiles = useMemo(() => [...files].sort((left, right) => compareUnicode(left.name, right.name)), [files]);
     const results = useMemo(() => folderResults(search, sortedFiles, fileTags), [search, sortedFiles, fileTags]);
-    useEffect(() => { setCreatingSubfolder(false); }, [folderName]);
     useEffect(() => {
         let active = true;
         let request = 0;
@@ -257,14 +281,14 @@ function FolderPage({ folderName: requestedFolderName }: {
                 folderModel.removeFile(target.name, target.driveFileId);
             }
             else {
-                await foldersApi.delete(target.name);
-                window.dispatchEvent(new Event('folders-changed'));
-                navigate('/');
+                if (target.name !== folderName || !canEdit) return;
+                if (await libraryFoldersModel.remove(target.name)) navigateFolder(parent);
+                return;
             }
             window.dispatchEvent(new Event('folders-changed'));
         }
         catch (e) {
-            setError(e instanceof Error ? e.message : ui("삭제 실패"));
+            if (window.location.pathname === pathname) setError(e instanceof Error ? e.message : ui("삭제 실패"));
         }
     };
     const openMoveDialog = useCallback(async (_rowFolder: string, filename: string, driveFileId?: string) => { const folders = await foldersApi.list(); setAllFolders(folders.filter((f) => f.name !== folderName)); setMoveTarget(''); setMoveDialog({ file: filename, driveFileId }); }, [folderName]);
@@ -479,13 +503,22 @@ function FolderPage({ folderName: requestedFolderName }: {
       parent={parent ? { name: parent, href: `/folder/${encodeURIComponent(parent)}` } : undefined} />
     <FolderSearch key={folderName} query={search} />
     <Box data-testid="folder-header-actions" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1.5, ml: 'auto' }}>
-    {folderEntry?.canCreateSubfolder && <Button size="small" variant="outlined" startIcon={<CreateNewFolderOutlinedIcon />} onClick={() => setCreatingSubfolder(true)}>{t('createFolder')}</Button>}
-    <Button data-testid="upload-pdf" variant="outlined" size="small" startIcon={<UploadFileIcon />} onClick={() => fileInputRef.current?.click()} disabled={uploading} sx={{ transition: 'background-color 160ms ease', '&:hover': { bgcolor: theme.palette.mode === 'light' ? '#edf4ff' : 'rgba(59,130,246,.18)', borderColor: 'primary.main' } }}>
+    <Button data-testid="upload-pdf" variant="outlined" size="small" startIcon={<UploadFileIcon />} onClick={() => fileInputRef.current?.click()} disabled={uploading || deleting} sx={{ transition: 'background-color 160ms ease', '&:hover': { bgcolor: theme.palette.mode === 'light' ? '#edf4ff' : 'rgba(59,130,246,.18)', borderColor: 'primary.main' } }}>
     {t('upload')}
     </Button>
-    <Button data-testid="refresh-folder" variant="outlined" size="small" startIcon={refreshing ? <CircularProgress size={16} color="inherit"/> : <RefreshIcon />} onClick={() => void handleRefresh()} disabled={refreshing || loading} sx={{ transition: 'background-color 160ms ease', '&:hover': { bgcolor: theme.palette.mode === 'light' ? '#edf4ff' : 'rgba(59,130,246,.18)', borderColor: 'primary.main' } }}>
+    <Button data-testid="refresh-folder" variant="outlined" size="small" startIcon={refreshing ? <CircularProgress size={16} color="inherit"/> : <RefreshIcon />} onClick={() => void handleRefresh()} disabled={refreshing || loading || deleting} sx={{ transition: 'background-color 160ms ease', '&:hover': { bgcolor: theme.palette.mode === 'light' ? '#edf4ff' : 'rgba(59,130,246,.18)', borderColor: 'primary.main' } }}>
     {t('refresh')}
     </Button>
+    {canAdd && <Button data-testid="folder-add" size="small" variant="outlined" startIcon={<CreateNewFolderOutlinedIcon />}
+      disabled={deleting} onClick={() => setFolderDialog('create')}>{t(RSC.LIBRARY_FOLDER_ADD_BUTTON)}</Button>}
+    {canEdit && <>
+      <Button data-testid="folder-rename" size="small" variant="outlined" startIcon={<EditOutlinedIcon />}
+        disabled={uploading || deleting} title={t('renameFolder')} onClick={() => setFolderDialog('rename')}>{t('edit')}</Button>
+      <Button data-testid="folder-delete" size="small" variant="outlined" color="error" title={t('deleteFolder')}
+        startIcon={deleting ? <CircularProgress size={16} color="inherit" /> : <DeleteIcon />}
+        disabled={uploading || deleting} aria-busy={deleting}
+        onClick={() => setConfirmDelete({ kind: 'folder', name: folderName })}>{t(deleting ? 'deleting' : 'delete')}</Button>
+    </>}
     </Box>
     </Box>
     </Box>
@@ -517,13 +550,20 @@ function FolderPage({ folderName: requestedFolderName }: {
     <BookMetadataDialog target={metadataTarget} onClose={() => setMetadataTarget(null)} onCoverChanged={(driveFileId) => setCoverVersions((current) => ({ ...current, [driveFileId]: Date.now() }))} canUseAiResearch={bookResearchAccess?.() ?? false} />
     {/* 숨겨진 파일 input */}
     <input ref={fileInputRef} type="file" accept=".pdf" multiple hidden onChange={handleUpload}/>
-    {/* 파일 이동 다이얼로그 */}
-    {creatingSubfolder && folderEntry?.canCreateSubfolder && <NameDialog key={folderName} title={t('createFolder')} label={t('folderName')} submitLabel={t('create')}
+    {folderDialog === 'rename' && canEdit && <NameDialog key={folderName} title={t('renameFolder')} label={t('folderName')}
+      submitLabel={t('save')} pendingLabel={t('renaming')} fallbackError={ui('폴더 이름을 변경하지 못했습니다.')}
+      normalize={normalizeNewFolderName} initialValue={parent ? libraryFolderLabel(folderName) : folderName}
+      inputTestId="rename-folder-input" submitTestId="rename-folder-save"
+      onSubmit={renameFolder} onClose={() => setFolderDialog(null)} />}
+    {folderDialog === 'create' && canAdd && <NameDialog key={folderName} title={t('createFolder')} label={t('folderName')} submitLabel={t('create')}
       pendingLabel={t('creating')} fallbackError={ui('요청에 실패했습니다.')} normalize={normalizeNewFolderName}
-      onClose={() => setCreatingSubfolder(false)} onSubmit={async (name) => {
-        libraryFoldersModel.add(await foldersApi.create(name, folderName));
+      onClose={() => setFolderDialog(null)} onSubmit={async (name) => {
+        const created = await foldersApi.create(name, folderEntry?.isRoot ? undefined : folderName);
+        libraryFoldersModel.add(created);
+        if (folderEntry?.isRoot) navigateFolder(created.name, false);
         void libraryFoldersModel.load();
       }} />}
+    {/* 파일 이동 다이얼로그 */}
     <PopupDialog open={!!moveDialog} onClose={() => setMoveDialog(null)} maxWidth="xs" fullWidth>
     <DialogTitle>{t('moveToFolder')}</DialogTitle>
     <DialogContent>
@@ -543,7 +583,7 @@ function FolderPage({ folderName: requestedFolderName }: {
     <PopupDialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>
     <DialogTitle>{t('deleteConfirmation')}</DialogTitle>
     <DialogContent>
-    <Typography>
+    <Typography translate="no">
     {confirmDelete?.kind === 'folder' ? t('deleteFolderQuestion', { name: confirmDelete.name }) : t('deletePdfQuestion', { name: confirmDelete?.name ?? '' })}
     </Typography>
     </DialogContent>

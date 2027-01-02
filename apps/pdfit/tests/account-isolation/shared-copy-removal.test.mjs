@@ -46,7 +46,7 @@ test('deleting a received copy succeeds while the disk removal finishes behind i
     const store = createBookShareStore(control, {
       resolve: async grant => ({ sourceId: grant.sourceId ?? randomUUID(), name: grant.name, stamp: 'stamp' }),
     });
-    await store.send(sender, recipient, [material], file => publishStagedPdf(file.stage, shared, file.digest));
+    await store.send(sender, recipient, material, file => publishStagedPdf(file.stage, shared, file.digest));
 
     // Same ordering as the real service: registration and settlement share one queue,
     // and the disk worker settles right after the deletion is registered.

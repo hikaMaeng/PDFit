@@ -1,7 +1,6 @@
 import { useCallback, useSyncExternalStore, type DragEventHandler, type ReactNode } from 'react';
 import { Box } from '@mui/material';
-import type { LibraryControl, LibraryDropTarget } from '../model/libraryControls.js';
-import type { TagMenu } from './SidebarDialogs.js';
+import type { LibraryDropTarget } from '../model/libraryControls.js';
 
 function useDropTarget(target: LibraryDropTarget, name: string) {
   const subscribe = useCallback((notify: () => void) => target.subscribe(name, notify), [target, name]);
@@ -9,19 +8,13 @@ function useDropTarget(target: LibraryDropTarget, name: string) {
   return useSyncExternalStore(subscribe, over, over);
 }
 
-const noMenu = () => () => {};
-
-export function SidebarDropTarget({ target, name, menu, tag, children }: {
+export function SidebarDropTarget({ target, name, children }: {
   target: LibraryDropTarget;
   name: string;
-  menu?: LibraryControl<TagMenu | null>;
-  tag?: string;
-  children: (dragOver: boolean, menuOpen: boolean) => ReactNode;
+  children: (dragOver: boolean) => ReactNode;
 }) {
   const over = useDropTarget(target, name);
-  const isOpen = () => !!menu && menu.read()?.tag === tag;
-  const open = useSyncExternalStore(menu?.subscribe ?? noMenu, isOpen, isOpen);
-  return <>{children(over, open)}</>;
+  return <>{children(over)}</>;
 }
 
 export function TagFolderDropTarget({ target, name, accent, children, ...events }: {

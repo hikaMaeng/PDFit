@@ -69,7 +69,7 @@ test('deletion recovers across failed sharing and Drive cleanup and preserves un
   }
   const store = createBookShareStore(control);
   const send = (from, to, digit) => store.send(from, to,
-    [{ digest: digit.repeat(64), size: 3, name: 'test.pdf' }], async () => {});
+    { digest: digit.repeat(64), size: 3, name: 'test.pdf' }, async () => {});
   const file = digit => path.join(shared, digit.repeat(64) + '.pdf');
   await send(id, a, 'a');
   await send(b, id, 'b');

@@ -7,6 +7,8 @@ import { tagsApi } from '../dist/front/api/tags.js';
 import { coverVersion } from '../dist/front/api/covers.js';
 import { folderLibraryModel } from '../dist/front/model/folderLibraryModel.js';
 import { favoritesModel } from '../dist/front/model/favoritesModel.js';
+import { libraryFoldersModel } from '../dist/front/model/libraryFoldersModel.js';
+import { tagFoldersApi } from '../dist/front/api/tagFolders.js';
 import { tagFoldersModel } from '../dist/front/model/tagFoldersModel.js';
 import { LibraryRefreshEvent, refreshLibrary } from '../dist/front/model/libraryRefresh.js';
 import { BookStickers, watchStickers } from '../dist/front/model/stickers.js';
@@ -117,4 +119,46 @@ test('a slow tag response cannot overwrite the refreshed folder and a retry clea
   await model.refresh();
   assert.equal(model.state.tagError, null);
   assert.deepEqual(model.state.fileTags, { 'a.pdf': ['4'] });
+});
+
+test('a pending folder delete survives resubscription and only locks its own folder', async t => {
+  const root = { name: 'Library', isRoot: true };
+  const folder = { name: 'Temporary', isRoot: false };
+  let folders = [root, folder, { name: 'Other', isRoot: false }];
+  t.mock.method(foldersApi, 'list', async () => folders);
+  const pending = Promise.withResolvers();
+  const remove = t.mock.method(foldersApi, 'deleteConfirmed', () => pending.promise);
+  await libraryFoldersModel.load();
+  const original = folderLibraryModel.get(folder.name);
+  const unsubscribe = libraryFoldersModel.subscribe(() => {});
+  const request = libraryFoldersModel.remove(folder.name);
+  unsubscribe();
+  t.after(libraryFoldersModel.subscribe(() => {}));
+  assert.equal(libraryFoldersModel.isDeleting(folder.name), true);
+  assert.equal(libraryFoldersModel.isDeleting('Other'), false);
+  assert.equal(await libraryFoldersModel.remove(root.name), false);
+  assert.equal(await libraryFoldersModel.remove(folder.name), false);
+  assert.equal(remove.mock.callCount(), 1);
+  folders = [root];
+  pending.resolve({ ok: true });
+  assert.equal(await request, true);
+  assert.equal(libraryFoldersModel.isDeleting(folder.name), false);
+  assert.notEqual(folderLibraryModel.get(folder.name), original);
+});
+
+test('removing one membership survives a refresh before the write finishes', async t => {
+  const first = { id: '1', name: 'A', tags: ['topic'] };
+  const second = { id: '2', name: 'B', tags: ['topic'] };
+  let rows = [first, second];
+  t.mock.method(tagFoldersApi, 'list', async () => rows);
+  const pending = Promise.withResolvers();
+  t.mock.method(tagFoldersApi, 'removeTag', () => pending.promise);
+  await tagFoldersModel.load();
+  const request = tagFoldersModel.removeTag('A', 'topic');
+  await tagFoldersModel.load();
+  rows = [{ ...first, tags: [] }, second];
+  pending.resolve();
+  await request;
+  assert.deepEqual(tagFoldersModel.list(), rows);
+  assert.equal(tagFoldersModel.groupedTagNames().has('topic'), true);
 });

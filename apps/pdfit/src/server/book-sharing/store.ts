@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Pool, PoolClient } from 'pg';
-import type { BookGrant, BookSharingState, SentBookShare, SharedBook, ShareSource, ShareRecipient } from '@pdfit/pdfit/common/protocol/book-sharing';
+import type { BookGrant, BookSharingState, SentBookShare, SharedBook, ShareRecipient } from '@pdfit/pdfit/common/protocol/book-sharing';
 import { USER_TABLE } from '../auth/config.js';
 import { BookSharingError, removeStagedPdf, sharedPdfPath } from './files.js';
 import type { ResolveShareSource, ShareSourceReference } from './sources.js';
@@ -35,19 +35,7 @@ export async function transaction<T>(pool: Pool, operation: (client: PoolClient)
   }
 }
 
-export async function selectShareBooks(pool: Pool, input: ShareSource) {
-  const { rows } = input.kind === 'book'
-    ? await pool.query<{ folder: string; filename: string }>(
-      'SELECT folder, filename FROM books WHERE (folder, filename) = ($1, $2)', [input.folder, input.filename])
-    : await pool.query<{ folder: string; filename: string }>(`
-      SELECT b.folder, b.filename FROM tags t JOIN book_tags bt ON bt.tag_id = t.id
-      JOIN books b ON (b.folder, b.filename) = (bt.folder, bt.filename)
-      WHERE t.name = $1 ORDER BY b.folder, b.filename
-    `, [input.tag]);
-  return rows;
-}
-
-// Startup runs before the HTTP process. This also collects files left by an interrupted batch.
+// Startup runs before the HTTP process. This also collects files left by an interrupted share.
 export async function cleanSharingStorage(control: Pool, root: string) {
   const entries = await readdir(root);
   const { rows } = await control.query<{ digest: string }>(`
@@ -142,8 +130,8 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
       return rows;
     },
 
-    async send(sender: string, recipient: string, materials: ShareMaterial[], publish: (file: ShareMaterial) => Promise<void>) {
-      const count = await transaction(control, async client => {
+    async send(sender: string, recipient: string, book: ShareMaterial, publish: (file: ShareMaterial) => Promise<void>) {
+      await transaction(control, async client => {
         // Account deletion takes the corresponding exclusive lock before
         // removing grants. Check both registrations after acquiring the locks.
         await client.query(`SELECT pg_advisory_xact_lock_shared(hashtext('pdfit share participant'), hashtext(account_id))
@@ -151,22 +139,17 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
         if (!await recipientExists(sender, client) || !await recipientExists(recipient, client)) {
           throw new BookSharingError(404, 'RECIPIENT_UNAVAILABLE');
         }
-        // A consistent digest order gives overlapping tag snapshots the same lock order.
-        for (const book of materials.sort((a, b) => a.digest.localeCompare(b.digest))) {
-          const { rows: [object] } = await client.query<{ id: string }>(`
-            INSERT INTO pdfit_shared_objects (digest, size) VALUES ($1, $2)
-            ON CONFLICT (digest) DO UPDATE SET size = EXCLUDED.size RETURNING id
-          `, [book.digest, book.size]);
-          await publish(book);
-          await client.query(`
-            INSERT INTO pdfit_book_grants (book_id, sender, recipient, name, source_id, source_stamp)
-            VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-          `, [object.id, sender, recipient, book.name, book.sourceId ?? null, book.stamp ?? null]);
-        }
-        return materials.length;
+        const { rows: [object] } = await client.query<{ id: string }>(`
+          INSERT INTO pdfit_shared_objects (digest, size) VALUES ($1, $2)
+          ON CONFLICT (digest) DO UPDATE SET size = EXCLUDED.size RETURNING id
+        `, [book.digest, book.size]);
+        await publish(book);
+        await client.query(`
+          INSERT INTO pdfit_book_grants (book_id, sender, recipient, name, source_id, source_stamp)
+          VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
+        `, [object.id, sender, recipient, book.name, book.sourceId ?? null, book.stamp ?? null]);
       });
       invalidate();
-      return count;
     },
 
     async refreshIncoming(accountId: string) {

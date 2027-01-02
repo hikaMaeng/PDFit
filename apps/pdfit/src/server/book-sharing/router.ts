@@ -6,7 +6,7 @@ import {
 import type { createPdfitCommonRouterAssembly } from '@pdfit/pdfit/server';
 import type { AccountScope } from '../accounts/index.js';
 import { BookSharingError, fingerprintPdf, publishStagedPdf, removeStagedPdf, sharedPdfPath } from './files.js';
-import { readSharedProgress, saveSharedProgress, selectShareBooks, type BookShareStore, type ShareMaterial } from './store.js';
+import { readSharedProgress, saveSharedProgress, type BookShareStore, type ShareMaterial } from './store.js';
 import { registerShareSource } from './sources.js';
 import type { InboxCopies } from './copies.js';
 
@@ -53,35 +53,29 @@ export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store
     const abort = new AbortController();
     const cancel = () => abort.abort();
     res.once('close', cancel);
-    const stages: ShareMaterial[] = [];
+    let stage: string | undefined;
     try {
       if (!await store.recipientExists(input.recipient)) throw new BookSharingError(404, 'RECIPIENT_UNAVAILABLE');
-      // One SQL statement fixes the membership before any of the PDF reads begin.
-      const rows = await selectShareBooks(pool, input);
-      if (!rows.length) throw new BookSharingError(404, 'BOOK_UNAVAILABLE');
-      const queued = await pool.query(`SELECT FROM pdf_chunk_writeback w
-        JOIN jsonb_to_recordset($1::jsonb) AS selected(folder text, filename text) USING(folder, filename) LIMIT 1`,
-        [JSON.stringify(rows)]);
-      if (queued.rowCount) throw new BookSharingError(409, 'BOOK_UNAVAILABLE');
-      const seen = new Set<string>();
-      for (const { folder, filename } of rows) {
-        const snapshot = await fingerprintPdf(fs, fs.getFilePath(folder, filename), abort.signal, root);
-        const material: ShareMaterial = { ...snapshot, stage: snapshot.stage!, name: filename };
-        if (seen.has(material.digest)) await removeStagedPdf(material.stage);
-        else {
-          seen.add(material.digest);
-          stages.push(material);
-          material.sourceId = await registerShareSource(pool, folder, filename);
-        }
-      }
+      const { folder, filename } = input;
+      const { rows: [source] } = await pool.query<{ queued: boolean }>(`
+        SELECT EXISTS (SELECT FROM pdf_chunk_writeback WHERE (folder, filename) = ($1, $2)) AS queued
+        FROM books WHERE (folder, filename) = ($1, $2)
+      `, [folder, filename]);
+      if (!source) throw new BookSharingError(404, 'BOOK_UNAVAILABLE');
+      if (source.queued) throw new BookSharingError(409, 'BOOK_UNAVAILABLE');
+      const snapshot = await fingerprintPdf(fs, fs.getFilePath(folder, filename), abort.signal, root);
+      stage = snapshot.stage!;
+      const material: ShareMaterial = { ...snapshot, stage, name: filename,
+        sourceId: await registerShareSource(pool, folder, filename) };
       abort.signal.throwIfAborted();
-      const count = await store.send(accountId, input.recipient, stages,
+      await store.send(accountId, input.recipient, material,
         book => publishStagedPdf(book.stage, root, book.digest));
-      res.status(201).json({ count } satisfies ShareBooksResponse);
+      res.status(201).json({ count: 1 } satisfies ShareBooksResponse);
     } finally {
       try {
-        const results = await Promise.allSettled(stages.map(book => removeStagedPdf(book.stage)));
-        if (results.some(result => result.status === 'rejected')) console.warn('[book sharing] Temporary PDF cleanup failed.');
+        if (stage) await removeStagedPdf(stage);
+      } catch {
+        console.warn('[book sharing] Temporary PDF cleanup failed.');
       } finally {
         res.off('close', cancel);
         sending = false;
