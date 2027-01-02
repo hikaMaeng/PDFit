@@ -2,7 +2,7 @@ import { splitPageSpeechText } from './prompt.js';
 
 const bullets = /[●◉◦▪▫■□◆◇►▶•‣⁃]/gu;
 
-function proseLines(text: string) {
+export function proseLines(text: string) {
   let fence = '';
   return text.split(/\r?\n/u).flatMap(raw => {
     const line = raw.trim();
@@ -51,7 +51,7 @@ function repeatedPhrases(source: string) {
   };
 }
 
-function removeGlosses(line: string) {
+export function removeGlosses(line: string) {
   if (!/[가-힣]/u.test(line)) return line;
   return line
     .replace(/^o(?=[A-Z]{2,}[가-힣])/u, '')

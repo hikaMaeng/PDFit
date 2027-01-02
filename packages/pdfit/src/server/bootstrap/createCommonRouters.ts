@@ -409,7 +409,10 @@ export function createPdfitCommonRouterAssembly(options: {
       }) }] : []),
       ...(catalog && ocr ? [{ path: CALENDAR, router: createCalendarRouter(catalog, ocr) }] : []),
       ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
-      ...(ocr && options.pageSpeech ? [{ path: PAGE_SPEECH_PATH, router: createPageSpeechRouter(ocr, { ...options.pageSpeech, audioCache: speechAudio }, pageEdits) }] : []),
+      ...(ocr && options.pageSpeech ? [{ path: PAGE_SPEECH_PATH, router: createPageSpeechRouter(ocr, {
+        ...options.pageSpeech, audioCache: speechAudio,
+        resolveOcrModel: async () => (await options.backgroundTasks?.resolveVisionServer?.())?.model,
+      }, pageEdits) }] : []),
       ...(translation && translationStore && translationOptions && ocr ? [{ path: PAGE_TRANSLATION_PATH,
         router: createPageTranslationRouter(translationStore, ocr, translationOptions, pageEdits, translation) }] : []),
       ...(robo ? [{ path: BOOK_BOT_PATH, router: createRoboRouter(robo, roboReflection) }] : []),

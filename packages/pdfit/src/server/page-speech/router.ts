@@ -20,6 +20,7 @@ import { speechAudioProfile, type PageSpeechAudioCache } from './audioCache.js';
 type ScriptModel = Omit<SpeechEndpoint, 'voice'> & { ocrConcurrency?: number; preferences?: import('../../common/protocol/ai-model/index.js').ChatSettings };
 export type PageSpeechOptions = {
   resolveModel(): Promise<ScriptModel | null>;
+  resolveOcrModel?(): Promise<string | undefined>;
   resolveNarration?(): Promise<ScriptModel | null>;
   resolveSpeech(): Promise<SpeechEndpoint | null>;
   request?: typeof fetch;

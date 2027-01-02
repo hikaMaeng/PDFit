@@ -1,3 +1,4 @@
+import { layoutModel, readLayout } from './layout.js';
 import type { AiModelQueue } from '../services/aiModelQueue.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AI_MODEL_PRIORITY, AI_MODEL_REQUEST_TIMEOUT_MS, chatCompletionsUrl, streamAiCompletion } from '../services/aiModelRequest.js';
@@ -100,7 +101,11 @@ export function cleanOcrOutput(content: string): string {
   return content.replace(/^\s*```[a-z]*\s*\n?/i, '').replace(/\n?\s*```\s*$/, '').replace(/\r\n/g, '\n').trim();
 }
 
-export async function recognizeImageText(
+export async function recognizeImageText(...args: Parameters<typeof recognizeImageDocument>): Promise<string> {
+  return (await recognizeImageDocument(...args)).text;
+}
+
+export async function recognizeImageDocument(
   server: VisionOcrServer,
   image: { bytes: Buffer; type: VisionImageType },
   request: typeof fetch = fetch,
@@ -109,13 +114,14 @@ export async function recognizeImageText(
   signal?: AbortSignal,
   onProgress?: (phase: AiModelProgress) => void,
   pageOcr = false,
-): Promise<string> {
+): Promise<{ text: string; sentences?: string[] }> {
+  const structured = server.model === layoutModel;
   const endpoint = chatCompletionsUrl(server.baseUrl);
   const timeoutMs = server.timeoutMs ?? AI_MODEL_REQUEST_TIMEOUT_MS;
   const guard = new AbortController();
   const noText = Symbol('no-page-text');
   let firstTextTimer: ReturnType<typeof setTimeout> | undefined;
-  let markerPrefix = pageOcr ? '' : undefined;
+  let markerPrefix = pageOcr && !structured ? '' : undefined;
   const limitError = (message: string, code: string) => new AiModelRequestError('output-limit', message, { code });
   try {
     const content = await streamAiCompletion(endpoint, {
@@ -125,7 +131,7 @@ export async function recognizeImageText(
       messages: [{
         role: 'user',
         content: [
-          { type: 'text', text: pageOcr ? PAGE_OCR_INSTRUCTION : OCR_INSTRUCTION },
+          { type: 'text', text: structured ? 'pdfit-ocr-layout-v1' : pageOcr ? PAGE_OCR_INSTRUCTION : OCR_INSTRUCTION },
           { type: 'image_url', image_url: { url: `data:${image.type};base64,${image.bytes.toString('base64')}` } },
         ],
       }],
@@ -158,10 +164,11 @@ export async function recognizeImageText(
       },
     });
     const text = cleanOcrOutput(content);
-    return pageOcr && text === NO_PAGE_TEXT ? '' : text;
+    if (structured) return readLayout(text);
+    return { text: pageOcr && text === NO_PAGE_TEXT ? '' : text };
   } catch (error) {
     signal?.throwIfAborted();
-    if (error === noText) return '';
+    if (error === noText) return { text: '' };
     throw error;
   } finally {
     clearTimeout(firstTextTimer);

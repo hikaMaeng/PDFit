@@ -1,5 +1,6 @@
 import { chatPreferences } from '../../common/protocol/ai-model/index.js';
 import { parsePageSpeechSentences, type PageSpeechError, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
+import { layoutModel, plainSpeech } from '../ocr/layout.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../services/aiModelRequest.js';
 import { pageSpeechCandidates, pageSpeechMessages, readPageSpeechSelection } from './prompt.js';
@@ -37,10 +38,11 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
     if (!current || current.abort.signal.aborted) {
       const abort = new AbortController();
       const promise = (async () => {
-        const narration = await options.resolveNarration?.();
+        const local = await options.resolveOcrModel?.() === layoutModel;
+        const narration = local ? null : await options.resolveNarration?.();
         abort.signal.throwIfAborted();
-        const candidates = narration ? [] : pageSpeechCandidates(source);
-        let selected: string[] = [];
+        const candidates = local || narration ? [] : pageSpeechCandidates(source);
+        let selected = local ? plainSpeech(source) : [];
         if (narration || candidates.length) {
           const model = narration ?? await options.resolveModel();
           if (!model) throw new PageSpeechFailure(503, 'llm_missing');

@@ -14,6 +14,7 @@ import { buildPdf } from './fixtures/pdfFixture.mjs';
 import pageTextTask, { joinTextItems, meaningfulLength } from '../dist/server/ocr/pdfPageTextTask.worker.js';
 import { createOcrScan } from '../dist/server/ocr/ocrScan.js';
 import { createOcrService, pageOcrCacheName } from '../dist/server/ocr/ocrService.js';
+import { readLayout } from '../dist/server/ocr/layout.js';
 import { cleanOcrOutput, recognizeImageText } from '../dist/server/ocr/visionOcr.js';
 import { createOcrRouter } from '../dist/server/routes/ocr.js';
 import { createEventsRouter } from '../dist/server/routes/events.js';
@@ -423,6 +424,55 @@ test('the worker reads the text layer, inside a rectangle, and renders only an a
   } finally {
     await fs.rm(base, { recursive: true, force: true });
   }
+});
+
+test('layout OCR stores the searchable text and an editable script together', async t => {
+  const { base, blankPdf } = await fixture();
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const blocks = [
+    ['text', '출처https：//example.org/123'], ['text', 'T95m5ョA9lli9n트B'], ['text', '| 시노그램 개념도'],
+    ['text', 'CHAPTER 6.'], ['text', 'width=755'], ['text', '주파수 분포]'],
+    ['text', 'apmapdamard Produe\n로 그림을 구합니다.'], ['text', '미분방정식Hloattoeion\n의 해를 찾습니다.'],
+    ['header', '책 제목'], ['caption', '다음 그림'], ['title', '실험'],
+    ['text', '• PQFT [Guo et. al., CVPR 2008]:\n- Compute frame difference.'],
+    ['text', '위 그림에서 진폭차를 구합니다. Phase1과 Amp2를 사용합니다.'],
+    ['text', '#중간결과\nplt.figure(figsize=(15, 15))'], ['code', 'print(1)'],
+    ['text', '| 램프 필터링한 시노그램 |'], ['text', 'MRI에서 나오는 자기장에 달라붙었을까요？'],
+    ['list', '●미분방정식differential equation을 바꿉니다.\n◦DCT와 DST를 씁니다.'],
+  ].map(([kind, text]) => ({ kind, text, bbox: [20, 30, 980, 90] }));
+  const text = blocks.map(b => b.text).join('\n');
+  const network = visionFetch({ answer: JSON.stringify({ format: 'pdfit-ocr-layout-v1', text, blocks }) });
+  const scheduler = inlineScheduler(() => service);
+  const service = createOcrService({
+    resolveSourcePath: async () => blankPdf, sourceStamps: async () => ({ cacheStamp: 'a', stamp: 'a' }),
+    submit: scheduler.submit, resolveVisionServer: async () => ({ ...visionServer, model: 'pdfit-ocr-layout' }),
+    cacheRoot: path.join(base, 'ocr'), request: network.request,
+  });
+  const page = ['A', 'book.pdf', 0];
+  const result = await service.recognizePage(...page);
+  assert.equal(result.text, text);
+  assert.equal(network.calls.length, 1);
+  assert.equal(network.calls[0].messages[0].content[0].text, 'pdfit-ocr-layout-v1');
+  const script = await service.getPageSpeechScript(...page, result.revision);
+  assert.deepEqual(script.sentences, ['미분방정식 의 해를 찾습니다.', '위 그림에서 진폭차를 구합니다.', 'Phase1과 Amp2를 사용합니다.',
+    'MRI에서 나오는 자기장에 달라붙었을까요?', '미분방정식을 바꿉니다.', 'DCT와 DST를 씁니다.']);
+  await service.savePageSpeechScript(...page, result.revision, script.scriptRevision, ['수정한 대본입니다.']);
+  const rescan = await service.recognizePage(...page, undefined, undefined, true);
+  assert.deepEqual((await service.getPageSpeechScript(...page, rescan.revision)).sentences, ['수정한 대본입니다.']);
+  const edited = await service.savePageText(...page, rescan.revision, '새로 쓴 원문입니다.');
+  assert.equal((await service.getPageSpeechScript(...page, edited.revision)).sentences, null);
+});
+
+test('layout OCR rejects broken responses and distinguishes a silent page from missing OCR', async () => {
+  const server = { ...visionServer, model: 'pdfit-ocr-layout' };
+  const read = answer => recognizeImageText(server, { bytes: Buffer.from('x'), type: 'image/jpeg' }, visionFetch({ answer }).request);
+  const layout = { format: 'pdfit-ocr-layout-v1', text: '코드만', blocks: [{ kind: 'code', text: '코드만', bbox: [0, 0, 1, 1] }] };
+  assert.deepEqual(readLayout(JSON.stringify(layout)), { text: '코드만', sentences: [] });
+  assert.equal(await read(JSON.stringify(layout)), '코드만');
+  await assert.rejects(read('bad json'), /Invalid structured OCR/);
+  await assert.rejects(read(JSON.stringify({ ...layout, blocks: [] })), /Invalid structured OCR/);
+  layout.blocks[0].bbox = [100, 1, 0, 0];
+  await assert.rejects(read(JSON.stringify(layout)), /Invalid structured OCR/);
 });
 
 test('opening page OCR imports the text layer and leaves pages without text for manual scanning', async () => {

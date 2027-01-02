@@ -54,6 +54,23 @@ test('visual narration keeps inline terms, removing duplicate glosses and repair
   assert.deepEqual(readNarration('<EMPTY>', ''), []);
 });
 
+test('layout mode builds scripts from old text and edits without an image or a language model', async () => {
+  const plan = createPageSpeechPlanner({
+    getPageSpeechScript: async () => ({ sentences: null, scriptRevision: null }),
+    renderPageImage: async () => assert.fail('image request'),
+    savePageSpeechScript: async (...args) => ({ sentences: args[5], scriptRevision: changed }),
+  }, {
+    resolveOcrModel: async () => 'pdfit-ocr-layout',
+    resolveModel: async () => assert.fail('generic LLM'),
+    resolveNarration: async () => assert.fail('visual narration'),
+  });
+  for (const edited of [false, true]) {
+    const script = await plan(input, '●미분방정식 differential equation 을 풉니다.\n~~~py\nprint(3)\n~~~\n| 그림 제목 |\nDCT와 DST를 씁니다.',
+      new AbortController().signal, edited);
+    assert.deepEqual(script.sentences, ['미분방정식을 풉니다.', 'DCT와 DST를 씁니다.']);
+  }
+});
+
 test('visual narration reads the page once, preserves edits and never caches broken output', async () => {
   let saved = null;
   let renders = 0;
