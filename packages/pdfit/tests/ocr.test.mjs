@@ -66,6 +66,34 @@ async function fixture() {
   return { base, textPdf, blankPdf };
 }
 
+test('Robo only reads cached review pages and cancels current-page vision when the reader leaves', { timeout: 10000 }, async t => {
+  const { base, textPdf } = await fixture();
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawRectangle({ x: 20, y: 20, width: 80, height: 80 });
+  await fs.writeFile(textPdf, await pdf.save());
+  const started = Promise.withResolvers();
+  const controller = new AbortController();
+  const scheduler = inlineScheduler(() => service);
+  const service = createOcrService({
+    resolveSourcePath: async () => textPdf,
+    sourceStamps: async () => ({ cacheStamp: '1-1', stamp: '1-1' }),
+    submit: scheduler.submit, cacheRoot: path.join(base, 'ocr'),
+    resolveVisionServer: async () => visionServer,
+    request: async (_, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      started.resolve(signal);
+    }),
+  });
+  assert.equal(await service.readReferencePage('A', 'text.pdf', 0, controller.signal, true), null);
+  assert.equal(scheduler.submitted.length, 0);
+  const pending = service.readReferencePage('A', 'text.pdf', 0, controller.signal);
+  const signal = await started.promise;
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(signal.aborted, true);
+});
+
 const testRevision = (label) => createHash('sha256').update(label).digest('hex');
 
 for (const model of ['missing', 'failed', 'ready']) {

@@ -49,6 +49,7 @@ export function registerRobo(router: Router, options: RoboOptions) {
   const running = new Map<string, {
     controller: AbortController;
     readers: number;
+    progress: { started: boolean; listeners: Set<() => void> };
     result: Promise<RoboMessage | null>;
   }>();
   router.post(ROBO_MESSAGES, async (req, res) => {
@@ -62,13 +63,19 @@ export function registerRobo(router: Router, options: RoboOptions) {
     let pending = running.get(key);
     if (!pending) {
       const controller = new AbortController();
+      const progress = { started: false, listeners: new Set<() => void>() };
       const result = generateRoboIdea(options, book, input, controller.signal, {
         failed, manual: req.get('X-PDFit-Robo-Retry') === 'manual',
+        started() {
+          progress.started = true;
+          for (const notify of progress.listeners) notify();
+          progress.listeners.clear();
+        },
       }).finally(() => {
         // A quick restore may already have started a new generation for this page.
         if (running.get(key)?.controller === controller) running.delete(key);
       });
-      pending = { controller, readers: 0, result };
+      pending = { controller, readers: 0, result, progress };
       running.set(key, pending);
     }
     const job = pending;
@@ -77,19 +84,25 @@ export function registerRobo(router: Router, options: RoboOptions) {
     const disconnect = () => {
       if (disconnected) return;
       disconnected = true;
+      job.progress.listeners.delete(notify);
       if (--job.readers || running.get(key) !== job) return;
       running.delete(key);
       job.controller.abort();
       console.info('[book-bot] Robo generation cancelled: last reader disconnected');
     };
+    const stream = req.accepts(['json', 'text/event-stream']) === 'text/event-stream'
+      ? openEventStream<RoboMessage | typeof ROBO_REDRAFT | { running: true }>(res, 'text/event-stream') : null;
+    const notify = () => stream?.write({ running: true });
+    if (stream && req.get('X-PDFit-Robo-Progress') === '1') {
+      if (job.progress.started) notify();
+      else job.progress.listeners.add(notify);
+    }
     res.once('close', disconnect);
     const leave = () => {
       disconnect();
       if (!res.destroyed && !res.writableEnded) res.end();
     };
     viewer?.addEventListener('abort', leave, { once: true });
-    const stream = req.accepts(['json', 'text/event-stream']) === 'text/event-stream'
-      ? openEventStream<RoboMessage | typeof ROBO_REDRAFT>(res, 'text/event-stream') : null;
     try {
       const message = await job.result ?? { ...ROBO_REDRAFT, idle: true };
       if (disconnected) return;
@@ -100,6 +113,7 @@ export function registerRobo(router: Router, options: RoboOptions) {
       console.warn('[book-bot] Robo generation unavailable:', error instanceof Error ? error.name : 'unknown');
       if (!stream && !res.destroyed) res.status(503).end();
     } finally {
+      job.progress.listeners.delete(notify);
       res.off('close', disconnect);
       viewer?.removeEventListener('abort', leave);
       stream?.close();
@@ -131,7 +145,7 @@ export function registerRoboFeedback(router: Router, options: RoboServerOptions,
       await options.store.feedback.record(book, input.events);
       res.sendStatus(204);
       // The reflection never delays this response.
-      reflection.notify(book, input.language, viewerAiSignal(req));
+      if (req.get('X-PDFit-Robo-Inactive') !== '1') reflection.notify(book, input.language, viewerAiSignal(req));
     } catch (error) { next(error); }
   });
 

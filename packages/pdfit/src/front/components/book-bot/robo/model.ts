@@ -18,7 +18,6 @@ import { publishBookCommentChange } from '../../book-comments/countModel.js';
 const DISPLAY = 60_000;
 // The server sends a comment every 15 seconds, including while queued for a model.
 const GENERATION_SILENCE = 60_000;
-const RETRY = 300_000;
 const SEEN_MIN = 1_500;
 const PANEL_IDLE = 20_000;
 const UNDO_WINDOW = 10_000;
@@ -56,20 +55,18 @@ export class RoboModel extends Emitter {
   private tabVisible = false;
   private folded: boolean;
   private generation?: AbortController;
+  private running = false;
   private input?: RoboInput;
-  private retryAt = 0;
   private settleAt = 0;
-  private retried = false;
   private manual = false;
   private paused = false;
   private depth: 1 | 2 | 3 = 2;
   private length: 1 | 2 | 3 = 2;
-  get waitingToRetry() { return this.paused || this.retryAt > 0; }
+  get waitingToRetry() { return this.paused; }
   get waitingForFirstMessage() { return this.loaded && !this.hasShownMessage && !this.waitingToRetry; }
   get generating() { return this.loaded && !!this.generation && !this.generation.signal.aborted; }
   retryPage() {
     if (this.current || !this.waitingToRetry) return;
-    this.retryAt = 0;
     this.refresh(true);
   }
   preference(key: 'depth' | 'length') { return this[key]; }
@@ -77,11 +74,11 @@ export class RoboModel extends Emitter {
     this[key] = value;
     this.refresh();
   }
-  private refresh(manual = false) {
+  private refresh(manual = false, delay = 0) {
     this.manual = manual;
-    this.retried = false;
+    this.settleAt = performance.now() + delay;
     this.paused = false;
-    clearTimeout(this.retry);
+    clearTimeout(this.wake);
     this.generation?.abort();
     // Discard only the unseen prefetch. It never acquires a watch or a reader event.
     if (this.messages.length > this.shown + 1) {
@@ -94,7 +91,7 @@ export class RoboModel extends Emitter {
   private remaining = DISPLAY;
   private since = 0;
   private timer?: ReturnType<typeof setTimeout>;
-  private retry?: ReturnType<typeof setTimeout>;
+  private wake?: ReturnType<typeof setTimeout>;
   // Key: robot message id; the value is the comment id to reuse until that save succeeds.
   // Bounded by the messages held for this book and cleared on success.
   private readonly commentIds = new Map<string, string>();
@@ -240,6 +237,8 @@ export class RoboModel extends Emitter {
       clearTimeout(this.timer);
       clearTimeout(this.panelTimer);
       this.cursor = -1;
+      this.settleAt = 0;
+      this.paused = false;
       this.selected = this.panel = undefined;
       this.emit();
       void this.generate();
@@ -310,8 +309,7 @@ export class RoboModel extends Emitter {
     this.input = { page, language };
     if (changed) {
       // Abort obsolete work now, but only send the last page of a rapid scroll.
-      this.settleAt = this.visible ? performance.now() + 750 : 0;
-      this.refresh();
+      this.refresh(false, this.visible ? 750 : 0);
     }
     else void this.generate();
   }
@@ -337,14 +335,23 @@ export class RoboModel extends Emitter {
   setVisible(visible: boolean) {
     if (visible === this.tabVisible) return;
     this.tabVisible = visible;
+    if (!visible) {
+      // Abort page preparation and pending admission, never an acknowledged model stream.
+      if (!this.running) this.generation?.abort();
+      this.settleAt = 0;
+      clearTimeout(this.wake);
+    } else if (this.current && this.current.page === this.input?.page) {
+      this.settleAt = performance.now() + DISPLAY;
+    }
     if (!this.folded) this.updateVisibility();
   }
 
   private updateVisibility() {
     if (!this.visible) {
       clearTimeout(this.timer);
-      clearTimeout(this.retry);
-      if (this.current) this.remaining = Math.max(0, this.remaining - (performance.now() - this.since));
+      clearTimeout(this.wake);
+      if (this.current) this.remaining = this.tabVisible
+        ? Math.max(0, this.remaining - (performance.now() - this.since)) : DISPLAY;
       this.gaze(false);
       this.beacon();
       return;
@@ -370,6 +377,8 @@ export class RoboModel extends Emitter {
     this.gaze(false);
     this.hasShownMessage = true;
     this.cursor = index;
+    // A newly delivered bubble gets its reading time before another request starts.
+    if (index > this.shown) this.settleAt = performance.now() + DISPLAY;
     this.shown = Math.max(this.shown, index);
     this.selected = this.panel = undefined;
     this.noteHeld = this.unsaved = false;
@@ -436,7 +445,8 @@ export class RoboModel extends Emitter {
   private async post(events: RoboEventInput[], keepalive: boolean) {
     try {
       const response = await this.request(this.route(ROBO_EVENTS), {
-        method: 'POST', keepalive, headers: { 'Content-Type': 'application/json' },
+        method: 'POST', keepalive, headers: { 'Content-Type': 'application/json',
+          ...(!this.visible && { 'X-PDFit-Robo-Inactive': '1' }) },
         body: JSON.stringify({ language: this.language, events } satisfies RoboEventsRequest), signal: AbortSignal.timeout(15_000),
       });
       return response.ok ? 'ok' : response.status >= 500 || response.status === 408 || response.status === 429 ? 'retry' : 'refused';
@@ -509,8 +519,11 @@ export class RoboModel extends Emitter {
     if (direction === -1) this.record(this.current.id, { type: 'revisited', detail: {} });
   }
 
-  private async history(before?: string) {
-    const response = await this.request(this.url + (before ? '&before=' + before : ''), { signal: AbortSignal.timeout(15_000) });
+  private async history(before?: string, signal?: AbortSignal) {
+    const timeout = AbortSignal.timeout(15_000);
+    const response = await this.request(this.url + (before ? '&before=' + before : ''), {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
     const data = response.ok && parseRoboHistory(await response.json());
     if (!data) throw new Error('Missing reading history');
     return data;
@@ -520,10 +533,10 @@ export class RoboModel extends Emitter {
     // One unseen bubble is enough: a longer queue would be written before the reader's latest reactions count.
     if (this.generation || !this.visible || !this.input || this.paused ||
         (this.loaded && this.messages.length - 1 > this.shown)) return;
-    clearTimeout(this.retry);
-    const wait = Math.max(this.retryAt, this.settleAt) - performance.now();
+    clearTimeout(this.wake);
+    const wait = this.settleAt - performance.now();
     if (wait > 0) {
-      this.retry = setTimeout(() => void this.generate(), wait);
+      this.wake = setTimeout(() => void this.generate(), wait);
       return;
     }
     const controller = new AbortController();
@@ -534,12 +547,11 @@ export class RoboModel extends Emitter {
       clearTimeout(watchdog);
       watchdog = setTimeout(() => silence.abort(), GENERATION_SILENCE);
     };
-    this.retryAt = 0;
     this.generation = controller;
     this.emit();
     try {
       if (!this.loaded) {
-        const history = await this.history();
+        const history = await this.history(undefined, signal);
         if (signal.aborted) return;
         this.loaded = true;
         this.messages = history.messages;
@@ -556,26 +568,26 @@ export class RoboModel extends Emitter {
       activity();
       const response = await this.request(this.url, {
         signal, method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
-          ...(manual && { 'X-PDFit-Robo-Retry': 'manual' }) }, body: JSON.stringify(input),
+          'X-PDFit-Robo-Progress': '1', ...(manual && { 'X-PDFit-Robo-Retry': 'manual' }) }, body: JSON.stringify(input),
       });
       let result: unknown;
       if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
-        // Robo sends exactly one result. Do not wait for a proxy to close the connection.
+        // The optional running frame is followed by exactly one result.
         for await (const data of readServerSentData(response.body, signal, activity)) {
-          result = JSON.parse(data);
+          const frame = JSON.parse(data);
+          if (frame?.running === true) { this.running = true; continue; }
+          result = frame;
           break;
         }
       } else if (response.ok) result = await response.json();
       signal.throwIfAborted();
       if (isRoboRedraft(result)) {
-        if ('idle' in result && result.idle) this.paused = true;
-        else this.retryOnce(15_000);
+        this.paused = true;
         return;
       }
       const message = parseRoboMessage(result);
       if (!message) throw new Error('No idea available');
       if (message.lesson && message.page !== this.input.page) { this.paused = true; return; }
-      this.retried = false;
       this.messages.push(message);
       // Replace a previous page only when the reader is still on the latest bubble.
       if (!this.current || (this.cursor === this.shown && !this.loadingOlder && !this.panel && !this.current.quiz &&
@@ -583,20 +595,13 @@ export class RoboModel extends Emitter {
         this.show(this.messages.length - 1);
       else if (this.cursor === this.messages.length - 2) this.schedule();
     } catch {
-      if (!controller.signal.aborted) this.retryOnce(RETRY);
+      if (!controller.signal.aborted) this.paused = true;
     } finally {
       clearTimeout(watchdog);
+      this.running = false;
       this.generation = undefined;
       this.emit();
       void this.generate();
-    }
-  }
-
-  private retryOnce(delay: number) {
-    if (this.retried) this.paused = true;
-    else {
-      this.retried = true;
-      this.retryAt = performance.now() + delay;
     }
   }
 }

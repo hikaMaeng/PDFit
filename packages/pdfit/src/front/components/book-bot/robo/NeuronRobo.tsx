@@ -57,15 +57,19 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
   }
   useLayoutEffect(() => { model.follow(page, language); }, [model, page, language]);
   useEffect(() => {
-    const sync = () => model.setVisible(!document.hidden);
+    const sync = () => model.setVisible(!document.hidden && document.hasFocus());
     const leave = () => model.setVisible(false);
     sync();
     document.addEventListener('visibilitychange', sync);
     // Reactions are handed over before the page is gone; pageshow covers a return from the back/forward cache.
+    window.addEventListener('focus', sync);
+    window.addEventListener('blur', leave);
     window.addEventListener('pagehide', leave);
     window.addEventListener('pageshow', sync);
     return () => {
       document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('blur', leave);
       window.removeEventListener('pagehide', leave);
       window.removeEventListener('pageshow', sync);
       model.setVisible(false);

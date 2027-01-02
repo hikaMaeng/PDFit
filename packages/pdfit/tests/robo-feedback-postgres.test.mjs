@@ -1,5 +1,5 @@
 import { reflectionInput, validateGuideOps } from '../dist/server/book-bot/robo/reflectionPrompt.js';
-import { draftLesson } from '../dist/server/book-bot/robo/lesson.js';
+import { draftLesson, passages, orderedGuides } from '../dist/server/book-bot/robo/lesson.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -338,7 +338,7 @@ test('events and guides follow a renamed book and leave with a deleted one', { s
   assert.equal((await feedback.status()).pending, 1);
 });
 
-test('a rated lesson teaches that kind in this book and only a verified use earns credit', { skip }, async t => {
+test('a rated lesson teaches that kind in this book and only a listed guide earns credit', { skip }, async t => {
   const { feedback, robo, bubble } = await setup(t);
   const original = await bubble(bookA, { meta: { lesson: 'concept', clue: '계절의 영향' } });
   assert.equal(original.lesson, 'concept');
@@ -353,12 +353,10 @@ test('a rated lesson teaches that kind in this book and only a verified use earn
   assert.equal(g.when, 'concept');
   assert.deepEqual(await feedback.guides(bookB), []);
   const used = ['c' + g.id];
-  const next = await draftLesson({ page: 3, language: 'ko' }, '계절의 영향은 같은 달끼리 비교하면 줄어든다.', [], 'concept', guides,
-    async (_, data) => {
-      assert.equal(data.guides[0].id, used[0]);
-      return JSON.stringify(data.draft ? { accept: true, used } :
-        { source: 1, term: '계절의 영향', meaning: '계절의 영향은 여름인지 겨울인지에 따라 매출이 달라지는 걸 말해요.', application: '그래서 같은 달끼리 비교해요.', used });
-    });
+  const current = '계절의 영향은 같은 달끼리 비교하면 줄어든다.';
+  const next = draftLesson({ source: 1, term: '계절의 영향',
+    parts: ['계절의 영향은 여름인지 겨울인지에 따라 매출이 달라지는 걸 말해요.', '그래서 같은 달끼리 비교해요.'], used },
+    'concept', current, passages(current, 'ko'), [], { page: 3, language: 'ko' }, orderedGuides(guides).map(g => g.id));
   const saved = await bubble(bookA, next);
   assert.equal((await robo.latest(bookA, 1))[0].lesson, 'concept');
   await feedback.record(bookA, [input(saved.id, 'rated', { value: 1, reasons: ['useful'] })]);

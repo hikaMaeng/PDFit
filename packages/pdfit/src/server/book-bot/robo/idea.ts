@@ -1,14 +1,13 @@
 import { createHash } from 'node:crypto';
 import { chatPreferences } from '../../../common/protocol/ai-model/index.js';
 import type { BookBotBook } from '../../../common/protocol/book-bot/index.js';
-import type { RoboInput } from '../../../common/protocol/book-bot/robo.js';
+import { isRoboLesson, type RoboInput } from '../../../common/protocol/book-bot/robo.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../../services/aiModelRequest.js';
 import type { RoboGuide } from '../../../common/protocol/book-bot/roboFeedback.js';
 import { cluePassage, readingFocus } from './voice.js';
-import { roboMessages, roboRelay } from './prefix.js';
-import { draftLesson, guidesFor, passages } from './lesson.js';
-import { chooseKinds } from './selection.js';
-import { quizDraft, quizPrompt, quizReview, reviewedQuiz } from './quiz.js';
+import { draftLesson, orderedGuides, passages } from './lesson.js';
+import { bubblePrompt, readingHistory } from './selection.js';
+import { quizDraft, type QuizSpec } from './quiz.js';
 import { quizPlan } from './quizPlan.js';
 import type { OcrService } from '../../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../../pdf-page-edit/coordinator.js';
@@ -32,125 +31,99 @@ export function sparsePage(text: string) {
 }
 
 const TRIALS = 60;
-/** Guides travel as "c12". Meta keeps the stored ids. */
-const usedGuides = (used: string[] = []) => used.length ? { used: used.map(id => id.slice(1)) } : {};
 
 export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, input: RoboInput, signal?: AbortSignal,
-  guard?: { failed: Set<string>; manual: boolean }) {
+  guard?: { failed: Set<string>; manual: boolean; started?: () => void }) {
+  const began = performance.now();
   const { page, language } = input;
   const { store, request, ocr } = options;
   const robo = store.robo;
-  const model = await options.resolveModel();
+  signal?.throwIfAborted();
+  const [model] = await Promise.all([options.resolveModel(), options.pageEdits?.ready(book)]);
   if (!ocr || !model) throw new Error('Reading companion unavailable');
-  await options.pageEdits?.ready(book);
+  signal?.throwIfAborted();
   const [source, count, recent] = await Promise.all([
     store.source(book), ocr.pdfPageCount(book.folder, book.filename), robo.recent(book, 32),
   ]);
   if (!source || page > count) throw new Error('Missing page');
   const seed = Number(BigInt(recent[0]?.id ?? '0') % 1000003n);
-  const read = (n: number) => ocr.readReferencePage(book.folder, book.filename, n - 1).catch(() => null);
+  const read = (n: number) => ocr.readReferencePage(book.folder, book.filename, n - 1, signal, n !== page)
+    .catch(() => { signal?.throwIfAborted(); return null; });
   // The reader card is optional. Without it Robo speaks as it did before the card existed.
   const personal = (async (): Promise<[RoboGuide[], RoboQuizTrial[]]> =>
     Promise.all([store.feedback.guides(book), store.feedback.quizTrials(book, TRIALS)]))().catch(error => {
     console.warn('[book-bot] Robo personalization unavailable:', error instanceof Error ? error.name : 'unknown');
     return [[], []] as [RoboGuide[], RoboQuizTrial[]];
   });
-  const [current, [guides, trials]] = await Promise.all([read(page), personal]);
-  const plan = quizPlan(trials, recent);
-  const outline = (source.outline ?? []).filter(row => row.title.trim());
-  const section = outline.filter(row => row.page && row.page <= page).at(-1);
-  const text = current?.trim() ?? '';
-  if (navigationPage(text) || !/\p{L}/u.test(text)) return null;
+  const [pageText, [guides, trials]] = await Promise.all([read(page), personal]);
   signal?.throwIfAborted();
+  const text = pageText?.trim() ?? '';
+  if (navigationPage(text) || !/\p{L}/u.test(text)) return null;
   const key = createHash('sha256').update(JSON.stringify([
     book.folder, book.filename, page, language, input.depth ?? 2, input.length ?? 2,
     model.baseUrl, model.model, model.preferences, text, recent, guides, trials,
   ])).digest('hex');
   if (guard && !guard.manual && guard.failed.has(key)) return null;
-  const generate = async () => {
-    const relay = roboRelay(model);
-    const sources = passages(text, language);
-    const complete = (task: string, data: object, temperature: number) => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
-      model: model.model, ...chatPreferences(model.preferences), temperature: model.preferences?.temperature ?? temperature,
-      // Keep the draft and review responsive on the local reader model.
-      ...(/^(?:qwen\/)?qwen(?:4|36)-35b(?:-a3b)?$/i.test(model.model) ? { reasoning_effort: 'none' } : {}),
-      messages: roboMessages(task, {
-        language, ...data, ...('current' in data && data.current === text && { current: sources }),
-      }),
-    }, {
-      ...relay, context: { kind: 'robo', language }, request, signal, priority: AI_MODEL_PRIORITY.background, requestQueue: model.requestQueue,
-      concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
+  const { level, form, retry: missed } = quizPlan(trials, recent);
+  // Only a cached passage may add a review question. Never start OCR on a second page.
+  let retry: (NonNullable<QuizSpec['retry']> & { page: number; passage: string }) | undefined;
+  if (missed && missed.first !== null && missed.page <= count) {
+    const origin = missed.page === page ? text : (await read(missed.page))?.trim() ?? '';
+    const found = sparsePage(origin) ? null : cluePassage(origin, missed.clue ?? '', language);
+    if (found) retry = { id: missed.id, question: missed.text, choice: missed.choices[missed.first],
+      page: missed.page, passage: found.current };
+  }
+  signal?.throwIfAborted();
+  const previous = recent.filter(row => row.page === page).map(row => row.text);
+  const current = text.length > 2600 ? readingFocus(text, language, previous, previous.length).current : text;
+  const sources = passages(current, language);
+  const opening = !previous.length && !retry;
+  const sent = orderedGuides(guides).filter(g => !opening || g.when === 'all' || g.when === 'line' || g.when === 'core');
+  const data = { page, current: sources, ...readingHistory(recent, trials, page),
+    ...(sent.length && { guides: sent }), ...(retry && { retry }) };
+  const prepared = performance.now();
+  let started: number | undefined, headersAt: number | undefined;
+  const raw = await streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
+    model: model.model, ...chatPreferences(model.preferences), temperature: model.preferences?.temperature ?? .45,
+    ...(/^(?:qwen\/)?qwen(?:4|36)-35b(?:-a3b)?$/i.test(model.model) ? { reasoning_effort: 'none' } : {}),
+    messages: [
+      { role: 'system', content: bubblePrompt(input, { level, form, retry }, !!sent.length, opening) },
+      { role: 'user', content: JSON.stringify(data) },
+    ],
+  }, {
+    // Admission to PDFit's queue does not imply an upstream slot. Wait for the model's response.
+    onStarted: () => { started = performance.now(); },
+    onHttpStatus: status => {
+      headersAt = performance.now();
+      if (status >= 200 && status < 300) guard?.started?.();
+    },
+    headers: model.headers, context: { kind: 'robo', language }, request, signal,
+    priority: guard?.manual || !previous.length ? AI_MODEL_PRIORITY.interactive : AI_MODEL_PRIORITY.background,
+    requestQueue: model.requestQueue, concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
+  }).finally(() => {
+    const end = performance.now();
+    if (end - began < 60_000) return;
+    console.info('[book-bot] Slow Robo request', {
+      prepareMs: Math.round(prepared - began), queueMs: Math.round((started ?? end) - prepared),
+      upstreamToHeadersMs: started === undefined ? null : Math.round((headersAt ?? end) - started),
+      bodyMs: headersAt === undefined ? null : Math.round(end - headersAt), cancelled: !!signal?.aborted,
     });
-    const kinds = await chooseKinds(input, text, recent, trials, plan.retry, complete, signal);
-    const samePage = recent.filter(row => row.page === page);
-    for (const kind of kinds) {
-      signal?.throwIfAborted();
-      if (kind !== 'quiz') {
-        const previous = samePage.filter(row => row.dismissed || row.meta?.lesson).slice(0, 14).map(row => row.text);
-        const lesson = await draftLesson(input, text, previous, kind, guides, complete, signal);
-        signal?.throwIfAborted();
-        if (lesson) return robo.save(book, page, lesson);
-        continue;
-      }
-      const sparse = sparsePage(text);
-      const [clips, comments] = await Promise.all([store.clips(book), store.comments(book)]);
-      signal?.throwIfAborted();
-      const previous = [...new Set([...recent.slice(0, 6), ...samePage, ...recent].map(row => row.text))].slice(0, 14);
-      const passage = readingFocus(text, language, previous, samePage.length);
-      const context = {
-        book: source.title, page, sparse, ...passage, section: section?.title.slice(0, 100),
-        chapters: outline.filter((_, i) => i % Math.ceil(outline.length / 12) === 0).map(row => row.title.slice(0, 60)),
-        clips: clips.sort((a, b) => Math.abs(a.page - page) - Math.abs(b.page - page))
-          .map(c => ({ page: c.page, text: [c.comment, c.ocr, c.imageDescription].filter(Boolean).join(' ').slice(0, 240) }))
-          .filter(c => c.text).slice(0, 4),
-        comments: comments.filter(c => c.source !== 'robo').slice(-4).map(c => c.body.slice(0, 200)),
-        previous,
-      };
-      // A missed quiz is asked again from its own page. If that page or its clue is gone, an ordinary quiz takes the turn.
-      let again: { trial: RoboQuizTrial; context: typeof context & { retry: { question: string; choice: string } } } | null = null;
-      const missed = plan.retry;
-      if (missed && missed.first !== null && missed.page <= count) {
-        const origin = missed.page === page ? text : (await read(missed.page))?.trim() ?? '';
-        const found = sparsePage(origin) ? null : cluePassage(origin, missed.clue ?? '', language);
-        if (found) again = { trial: missed, context: {
-          ...context, page: missed.page, sparse: false, ...found,
-          section: outline.filter(row => row.page && row.page <= missed.page).at(-1)?.title.slice(0, 100),
-          // The topic rule does not apply to a retry, so neither the writer nor the reviewer gets earlier bubbles.
-          previous: [], retry: { question: missed.text, choice: missed.choices[missed.first] },
-        } };
-      }
-      const sent = guidesFor(guides, 'quiz');
-      const ids = sent.map(guide => guide.id);
-      for (const retry of again ? [again, null] : [null]) {
-        const frame = retry?.context ?? context;
-        const quizInput = { ...frame, excerpts: [] };
-        const prompt = quizPrompt(language, { ...plan, retry: !!retry, guided: sent.length > 0 });
-        const writing = language === 'ko' ? {
-          ...quizInput, previous: frame.previous.map(line => line.split(/\s+/).slice(0, 5).join(' ')), chapters: [],
-        } : quizInput;
-        const answer = await complete(prompt, { ...writing, ...(sent.length && { guides: sent }), rejected: [] }, .8);
-        signal?.throwIfAborted();
-        let draft;
-        try {
-          draft = quizDraft(answer, language, quizInput, seed, { level: plan.level, form: plan.form, guides: ids,
-            ...(retry && { retry: { id: retry.trial.id, ...retry.context.retry } }) });
-        } catch { draft = null; }
-        if (draft) {
-          const { text, quiz, meta } = draft;
-          // The reviewer solves blind: no answer index, no explanation and not the choice the reader once made.
-          const verdict = await complete(quizReview(plan.form, !!retry), {
-            ...quizInput, ...(retry && { retry: { question: retry.context.retry.question } }),
-            language, form: plan.form, question: text, choices: quiz.choices,
-          }, .1);
-          signal?.throwIfAborted();
-          const verified = reviewedQuiz(verdict, quiz, language, quizInput);
-          if (verified) return robo.save(book, quizInput.page, { text, quiz: verified, meta: { ...meta, ...usedGuides(meta.used) } });
-        }
-      }
-    }
-    return null;
+  });
+  signal?.throwIfAborted();
+  const parse = () => {
+    const value = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
+    const kind = value?.kind;
+    if (kind !== 'quiz' && !isRoboLesson(kind)) return null;
+    const ids = sent.filter(g => g.when === kind || g.when === 'all' || (kind !== 'quiz' && g.when === 'line')).map(g => g.id);
+    if (kind !== 'quiz') return draftLesson(value, kind, current, sources, previous, input, ids);
+    return quizDraft(value, language, {
+      current: retry?.passage ?? current, sparse: false, book: '', chapters: [], excerpts: [],
+      previous: recent.map(row => row.text),
+    }, seed, { level, form, retry, guides: ids });
   };
-  const result = await generate();
+  let draft;
+  try { draft = parse(); } catch { draft = null; }
+  const result = draft ? await robo.save(book, draft.quiz && retry ? retry.page : page, draft) : null;
   signal?.throwIfAborted();
   if (guard) {
     guard.failed.delete(key);

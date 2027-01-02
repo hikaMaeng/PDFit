@@ -36,36 +36,34 @@ test('the workspace remembers an exhausted page, not a cancellation or a deliber
   await assert.rejects(run(false, AbortSignal.abort()), { name: 'AbortError' });
   assert.equal(failed.size, 0);
   assert.equal(await run(), null);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 1);
   assert.equal(calls[0].headers['x-apibond-session-id'], undefined);
-  for (const call of calls.slice(1)) {
-    assert.equal(call.headers['x-apibond-session-id'], 'test-relay');
-    assert.deepEqual(call.messages.slice(0, 3), calls[0].messages.slice(0, 3));
-  }
   assert.ok(!calls[0].messages[0].content.includes(source));
   for (let i = 0; i < 100; i++) assert.equal(await run(), null);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 1);
   await run(true);
-  assert.equal(calls.length, 4);
-  assert.equal(calls[3].headers['x-apibond-session-id'], undefined);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].headers['x-apibond-session-id'], undefined);
   source += ' 원문이 바뀌었어요.';
   await run();
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 3);
 });
 
-test('a transport failure can retry only once until the reader acts', async t => {
+test('a transport failure waits for an explicit retry and a new page never inherits a backoff', async t => {
   const { model, posts, tick } = await reader(t);
   posts[0].finish(null);
   await tick(0);
-  await tick(300_000);
+  await tick(900_000);
+  assert.equal(posts.length, 1);
+  model.retryPage();
   posts[1].finish(null);
   await tick(0);
-  await tick(900_000);
-  assert.equal(posts.length, 2);
-  model.retryPage();
-  assert.equal(posts.length, 3);
+  model.follow(3, 'ko');
+  await tick(750);
+  assert.equal(posts[2].page, 3);
   model.setVisible(false);
 });
+
 test('the three stalks bend independently, remain attached and trail a head turn', () => {
   const rig = new Antennae();
   const still = new Antennae();
@@ -157,6 +155,9 @@ test('a page change rejects late data and clears only unseen prefetch; preferenc
   assert.equal(posts[1].language, 'ja');
   posts[1].finish(7);
   await flush();
+  await tick(59_999);
+  assert.equal(posts.length, 2);
+  await tick(1);
   posts[2].finish(8);
   await flush();
   model.configure('length', 1);
@@ -195,8 +196,7 @@ test('turning pages retains the displayed explanation until a fresh response rep
   await flush();
   assert.equal(model.current.id, '3');
   assert.ok(updates.every(([id]) => id === '1' || id === '3'));
-  posts[2].finish(null);
-  await flush();
+  assert.equal(posts.length, 2);
   assert.deepEqual(updates.at(-1), ['3', false]);
   await model.move(-1);
   assert.equal(model.current.id, '1');
@@ -283,8 +283,9 @@ test('minimizing aborts the draft, pauses the queue and resumes on the latest pa
   assert.equal(model.current.id, '1');
   await tick(1);
   assert.equal(model.current.id, '2');
-  assert.equal(posts.length, 3);
+  assert.equal(posts.length, 2);
   await tick(60_000);
+  assert.equal(posts.length, 3);
   assert.equal(model.current.id, '2');
 });
 
@@ -324,25 +325,128 @@ test('a minimized robot cannot wake up on an offline retry', async t => {
   await tick(300_001);
   assert.equal(posts.length, 1);
   model.setMinimized(false);
-  assert.equal(posts.length, 2);
+  assert.equal(posts.length, 1);
 });
 
-test('hidden tab time does not count and switching tabs preserves an in-flight result', async t => {
+test('blur withdraws an unstarted request and resets the next display interval', async t => {
   const { model, posts, tick } = await reader(t, [message(1)]);
   await tick(10_000);
   model.setVisible(false);
+  assert.equal(posts[0].signal.aborted, true);
   posts[0].finish(2);
-  await flush(); // Deliver the response before advancing past the connection watchdog.
   await tick(120_000);
   assert.equal(posts.length, 1);
-  model.setVisible(true);
-  await tick(49_999);
   assert.equal(model.current.id, '1');
+  model.setVisible(true);
+  await tick(59_999);
+  assert.equal(posts.length, 1);
   await tick(1);
-  assert.equal(model.current.id, '2');
+  assert.equal(posts.length, 2);
+  model.setVisible(false);
 });
 
-test('offline replay, paginated history and successive quiet five-minute retries', async t => {
+test('an acknowledged stream finishes across blur and the next request waits a fresh minute', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  t.mock.method(performance, 'now', () => Date.now());
+  const posts = [];
+  const model = new RoboModel('/robo', async (_url, init) => {
+    if (!init.body) return Response.json({ messages: [], more: false });
+    if (_url.includes('/events')) return new Response(null, { status: 204 });
+    assert.equal(init.headers['X-PDFit-Robo-Progress'], '1');
+    return new Response(new ReadableStream({ start(stream) { posts.push({ signal: init.signal, stream }); } }),
+      { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  model.follow(2, 'ko');
+  await flush();
+  assert.equal(posts.length, 0);
+  model.setVisible(true);
+  await flush();
+  const { stream, signal } = posts[0];
+  const send = value => stream.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(value) + '\n\n'));
+  send({ running: true });
+  await flush();
+  model.setVisible(false);
+  assert.equal(signal.aborted, false);
+  send(message(2));
+  await flush();
+  assert.equal(model.current.id, '2');
+  t.mock.timers.tick(150_000);
+  assert.equal(posts.length, 1);
+  model.setVisible(true);
+  t.mock.timers.tick(59_999);
+  assert.equal(posts.length, 1);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(posts.length, 2);
+  model.setVisible(false);
+  assert.ok(posts[1].signal.aborted);
+  await flush();
+});
+
+test('losing focus during a page turn prevents the pending timer from sending a request', async t => {
+  const { model, posts, tick } = await reader(t);
+  model.follow(3, 'ko');
+  posts[0].finish(2);
+  await tick(400);
+  model.setVisible(false);
+  await tick(60_000);
+  assert.equal(posts.length, 1);
+  model.follow(4, 'ko');
+  await tick(60_000);
+  assert.equal(posts.length, 1);
+  model.setVisible(true);
+  assert.equal(posts[1].page, 4);
+  model.setVisible(false);
+});
+
+test('Robo announces a model response only after upstream admission, including to late readers', async () => {
+  let handler, release;
+  const upstream = Promise.withResolvers();
+  const queue = new AiModelQueue(1);
+  const gate = queue.run({}, () => new Promise(resolve => { release = resolve; }));
+  let calls = 0;
+  registerRobo({ get() {}, post(_path, fn) { handler = fn; } }, {
+    resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1', requestQueue: queue }),
+    ocr: { pdfPageCount: async () => 2, readReferencePage: async () => '가지의 겨울눈' },
+    store: { source: async () => ({ title: '숲' }), feedback: noCard, robo: { recent: async () => [] } },
+    request: async () => { calls++; return upstream.promise; },
+  });
+  const open = (progress = true) => {
+    const res = new EventEmitter(), frames = [];
+    Object.assign(res, { set() {}, flushHeaders() {}, write(frame) { frames.push(JSON.parse(frame.slice(6))); }, end() {} });
+    const done = handler({ query: { folder: 'a', filename: 'trees.pdf' }, body: { page: 1, language: 'ko' },
+      get: key => progress && key === 'X-PDFit-Robo-Progress' ? '1' : undefined, accepts: () => 'text/event-stream' }, res);
+    return { frames, done, close: () => res.emit('close') };
+  };
+  const cancelled = open();
+  await flush();
+  assert.equal(queue.waiting, 1);
+  cancelled.close();
+  await cancelled.done;
+  assert.equal(queue.waiting, 0);
+  assert.equal(calls, 0);
+  const a = open(), legacy = open(false);
+  release();
+  await gate;
+  await flush();
+  assert.equal(calls, 1);
+  assert.deepEqual(a.frames, []);
+  let stream;
+  upstream.resolve(new Response(new ReadableStream({ start(c) { stream = c; } }), { headers: { 'Content-Type': 'text/event-stream' } }));
+  await flush();
+  const b = open();
+  assert.deepEqual(a.frames, [{ running: true }]);
+  assert.deepEqual(b.frames, a.frames);
+  assert.deepEqual(legacy.frames, []);
+  stream.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"{}"}}]}\n\ndata: [DONE]\n\n'));
+  await Promise.all([a.done, b.done, legacy.done]);
+  assert.equal(calls, 1);
+  assert.deepEqual(legacy.frames, [{ redraft: true, idle: true }]);
+  assert.deepEqual(a.frames, [{ running: true }, ...legacy.frames]);
+  assert.deepEqual(b.frames, a.frames);
+});
+
+test('offline replay and paginated history do not delay the next page', async t => {
   const { model, posts, tick } = await reader(t, [message(2)], true);
   assert.equal(model.current.id, '2');
   posts[0].finish(null);
@@ -351,17 +455,12 @@ test('offline replay, paginated history and successive quiet five-minute retries
   assert.equal(model.current.id, '1');
   assert.equal(model.previous, false);
   model.follow(12, 'ko');
-  await tick(299_999);
-  assert.equal(posts.length, 1);
-  assert.equal(model.current.id, '2');
-  await tick(1);
+  await tick(750);
   assert.equal(posts[1].page, 12);
-  posts[1].finish(null);
+  posts[1].finish(12);
   await flush();
-  await tick(300_000);
-  posts[2].finish(12);
-  await flush();
-  await tick(1);
+  await tick(60_001);
+  await tick(60_001);
   assert.equal(model.current.id, '12');
 });
 
@@ -449,7 +548,7 @@ test('Robo revisits neglected details and can focus beyond the first OCR window'
   assert.ok(later.current.length <= 2600);
 });
 
-test('editorial rejection schedules another draft without counting it as a transport outage', async t => {
+test('even legacy redraft responses stop after one request', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
   t.mock.method(performance, 'now', () => Date.now());
   let calls = 0;
@@ -461,14 +560,9 @@ test('editorial rejection schedules another draft without counting it as a trans
   model.follow(1, 'ko');
   model.setVisible(true);
   await flush();
-  t.mock.timers.tick(14_999);
-  assert.equal(calls, 1);
-  t.mock.timers.tick(1);
-  await flush();
-  assert.equal(calls, 2);
   t.mock.timers.tick(900_000);
   await flush();
-  assert.equal(calls, 2, 'legacy redraft responses stop after one automatic retry');
+  assert.equal(calls, 1);
   assert.equal(model.current.id, '1');
   model.setVisible(false);
 });
@@ -478,10 +572,8 @@ function assertKoreanBias(payload) {
   assert.ok(Object.values(payload.logit_bias).every(value => value === -80));
 }
 
-test('Qwen can redraft once after rejection but a lost connection never starts a second request', async () => {
-  const draft = line => JSON.stringify({ source: 1, principle: line, reason: '봄에 펼칠 잎이 있어요.', term: '겨울눈', meaning: line, application: '봄에 펼칠 잎이 있어요.' });
-  const replies = ['{"kind":"core"}', draft('나무는 가지에서 봄을 준비해요.'), '{"accept":false,"reason":"repeat"}',
-    draft('겨울눈 속에 다음 계절이 이미 들어 있어요.'), '{"accept":true}'];
+test('Qwen produces a complete lesson in one call and never retries a lost connection', async () => {
+  const replies = [JSON.stringify({ kind: 'core', source: 1, parts: ['겨울눈 속에 다음 계절이 이미 들어 있어요.', '봄에 펼칠 잎이 있어요.'] })];
   const saved = [];
   let calls = 0;
   const options = {
@@ -494,10 +586,7 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
     },
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
-      if (calls === 3) {
-        assert.equal(JSON.parse(payload.messages.at(-1).content.split('\n').at(-1)).reason, 'repeat');
-        assert.deepEqual(JSON.parse(payload.messages.at(-1).content.split('\n').at(-1)).rejected, ['나무는 가지에서 봄을 준비해요. 봄에 펼칠 잎이 있어요.']);
-      }
+      assert.equal(payload.messages.length, 2);
       assert.equal(payload.reasoning_effort, 'none');
       assertKoreanBias(payload);
       calls++;
@@ -508,9 +597,9 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
   const run = () => generateRoboIdea(options, { folder: 'a', filename: 'trees.pdf' }, { page: 1, language: 'ko' });
   await run();
   assert.deepEqual(saved, ['겨울눈 속에 다음 계절이 이미 들어 있어요. 봄에 펼칠 잎이 있어요.']);
-  assert.equal(calls, 5);
+  assert.equal(calls, 1);
   await assert.rejects(run);
-  assert.equal(calls, 6);
+  assert.equal(calls, 2);
 });
 
 
@@ -566,12 +655,12 @@ test('corrupt options cannot replace a plain message or crash older history', ()
   }
 });
 
-test('quiz generation checks a blinded answer and stores only an agreed three-choice question', async () => {
+test('one quiz request includes explanations aligned with all three shuffled choices', async () => {
   const prompt = { question: '행사 효과를 보려면 작년의 어느 기간과 매출을 비교할까?', clue: '같은 달',
     answer: sampleQuiz.choices[1], traps: [sampleQuiz.choices[0], sampleQuiz.choices[2]], explanation: sampleQuiz.explanation };
   const source = '행사는 매년 같은 달에 열린다. 같은 달의 매출을 비교하면 계절의 영향을 줄일 수 있다. '.repeat(4);
   const saved = [];
-  let pick = 2;
+  let calls = 0;
   const feedback = ['다음 달에는 계절이 바뀔 수 있어.', sampleQuiz.explanation, '연간 매출에는 행사가 없던 달도 섞여.'];
   const run = () => generateRoboIdea({
     resolveModel: async () => ({ model: 'qwen/qwen4-35b-a3b', baseUrl: 'http://example.test/v1' }),
@@ -584,22 +673,16 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
       assertKoreanBias(payload);
-      const data = JSON.parse(payload.messages.at(-1).content.split('\n').at(-1));
-      if (data.choices) {
-        assert.deepEqual(data.choices, sampleQuiz.choices);
-        assert.ok(!('correct' in data) && !('answer' in data) && !('explanation' in data));
-      }
-      const out = data.recent ? { kind: 'quiz' } : data.choices ? { pick, feedback } : prompt;
+      calls++;
+      const out = { kind: 'quiz', ...prompt, missed: [feedback[0], feedback[2]] };
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(out) } }] });
     },
   }, { folder: 'a', filename: 'sales.pdf' }, { page: 1, language: 'ko' });
   await run();
-  assert.deepEqual(saved, [{ page: 1, text: prompt.question, quiz: { ...sampleQuiz, feedback }, meta: { level: 1, form: 'case', clue: '같은 달' } }]);
+  assert.deepEqual(saved, [{ page: 1, text: prompt.question, quiz: { ...sampleQuiz, feedback }, meta: { level: 1, form: 'case', clue: '같은 달', missed: [feedback[0], null, feedback[2]] } }]);
   const history = parseRoboHistory({ messages: [{ id: '9', ...saved[0] }], more: false });
   assert.deepEqual(history.messages[0].quiz.feedback, feedback);
-  pick = 1;
-  assert.equal(await run(), null);
-  pick = 2;
+  assert.equal(calls, 1);
   feedback[0] = '33쪽에서만 확인할 수 있어.';
   assert.equal(await run(), null);
   assert.equal(saved.length, 1);
@@ -611,7 +694,7 @@ test('clients cannot prescribe or exclude categories', () => {
     assert.equal(parseRoboInput({ page: 1, language: 'ko', ...bad }), null);
 });
 
-test('a silent Robo stream releases the lights and retries once without losing the displayed bubble', async t => {
+test('a silent Robo stream releases the lights without retrying or losing the displayed bubble', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
   t.mock.method(performance, 'now', () => Date.now());
   let calls = 0, cancelled = 0;
@@ -632,15 +715,9 @@ test('a silent Robo stream releases the lights and retries once without losing t
   assert.equal(cancelled, 1);
   assert.equal(model.current.id, '2');
   assert.equal(model.generating, false);
-  await tick(299_999);
-  assert.equal(calls, 1);
-  await tick(1);
-  assert.equal(model.generating, true);
-  await tick(60_000);
-  assert.equal(model.generating, false);
   await tick(600_000);
-  assert.equal(calls, 2);
-  assert.equal(cancelled, 2);
+  assert.equal(calls, 1);
+  assert.equal(cancelled, 1);
 });
 
 test('keepalives extend the wait and a single result ends loading even without EOF', async t => {
@@ -680,7 +757,7 @@ test('a long generation can send keepalives before the saved bubble arrives', as
   model.setVisible(true);
   await flush();
   assert.equal(model.current.id, '6');
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
   model.setVisible(false);
 });
 

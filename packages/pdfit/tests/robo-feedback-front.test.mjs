@@ -256,7 +256,7 @@ test('the outbox is bounded, drops seen first and is sent in batches of at most 
   close();
 });
 
-test('one unseen bubble stops generation until it is shown', async t => {
+test('a new bubble waits its full display interval before requesting the next one', async t => {
   const { model, posts, tick, close } = await reading(t);
   assert.equal(posts.length, 1);
   posts[0].finish(2);
@@ -265,12 +265,15 @@ test('one unseen bubble stops generation until it is shown', async t => {
   assert.equal(model.current.id, '1');
   await tick(30_000);
   assert.equal(model.current.id, '2');
+  await tick(59_999);
+  assert.equal(posts.length, 1);
+  await tick(1);
   assert.equal(posts.length, 2);
   posts[1].finish(3);
   await tick(0);
-  model.dismiss();
+  await tick(1);
   assert.equal(model.current.id, '3');
-  assert.equal(posts.length, 3);
+  assert.equal(posts.length, 2);
   close();
 });
 

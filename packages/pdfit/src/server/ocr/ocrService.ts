@@ -144,7 +144,7 @@ export interface OcrService {
     jpegBase64: string; width: number; height: number; pageWidth: number; pageHeight: number;
   }>;
   pdfPageCount(folder: string, filename: string, reportVolumeFailure?: boolean): Promise<number>;
-  readReferencePage(folder: string, filename: string, pageIndex: number): Promise<string | null>;
+  readReferencePage(folder: string, filename: string, pageIndex: number, signal?: AbortSignal, cachedOnly?: boolean): Promise<string | null>;
   readPdfPageText(folder: string, filename: string, pageIndex: number, region?: PageTextTaskPayload['rect']): Promise<PageTextTaskResult>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
   markPageBlank(folder: string, filename: string, pageIndex: number, revision: string | null): Promise<PageOcrResult>;
@@ -931,13 +931,15 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (!('image' in result) || !result.image) throw new Error('Missing PDF page image');
       return { ...result.image, pageWidth: result.pageWidth, pageHeight: result.pageHeight };
     },
-    async readReferencePage(folder, filename, pageIndex) {
+    async readReferencePage(folder, filename, pageIndex, signal, cachedOnly) {
+      signal?.throwIfAborted();
       const document = await resolveDocument(folder, filename);
       const saved = await savedPage(document, pageIndex);
       if (saved?.source === 'blank') return '';
       const text = saved?.text.trim();
       if (saved && text && (saved.edited || saved.source !== 'ocr-search-index' || !isUntrustedTextLayer('hidden', text))) return text;
-      const result = await readPage(document, pageIndex, false, undefined, undefined, undefined, true, true);
+      if (cachedOnly) return null;
+      const result = await readPage(document, pageIndex, false, undefined, signal, undefined, true, true);
       await assertCurrent(document);
       return result.source === 'blank' ? '' : result.text.trim() || null;
     },
