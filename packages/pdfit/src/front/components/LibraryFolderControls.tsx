@@ -4,13 +4,15 @@ import GridViewIcon from '@mui/icons-material/GridView';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import { Link } from 'react-router-dom';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
+import RootFolderBadge from './RootFolderBadge.js';
 
-export function LibraryFolderTitle({ name, parent }: { name: string; parent?: { name: string; href: string } }) {
+export function LibraryFolderTitle({ name, parent, isRoot }: { name: string; parent?: { name: string; href: string }; isRoot?: boolean }) {
   return <Box data-testid="folder-title-row" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
     <FolderOpenIcon sx={{ fontSize: 32, color: 'primary.main' }} />
     <Box data-testid="folder-title-summary" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
       {parent && <Button component={Link} to={parent.href} size="small" translate="no">{parent.name}</Button>}
       <Typography component="h1" variant="h5" fontWeight={700} translate="no">{name}</Typography>
+      {isRoot && <RootFolderBadge />}
     </Box>
   </Box>;
 }

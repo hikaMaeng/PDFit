@@ -499,7 +499,7 @@ function FolderPage({ folderName: requestedFolderName }: {
     {/* 폴더 헤더 */}
     <Box sx={{ px: 1, py: 0, mb: 0.5 }}>
     <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
-    <LibraryFolderTitle name={parent ? libraryFolderLabel(folderName) : folderName}
+    <LibraryFolderTitle name={parent ? libraryFolderLabel(folderName) : folderName} isRoot={folderEntry?.isRoot}
       parent={parent ? { name: parent, href: `/folder/${encodeURIComponent(parent)}` } : undefined} />
     <FolderSearch key={folderName} query={search} />
     <Box data-testid="folder-header-actions" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1.5, ml: 'auto' }}>

@@ -297,6 +297,7 @@ const rows = {
   tagAssignmentShort: ['Links {count}', '연결 {count}', '关联 {count}', 'Vínculos {count}', 'संबंध {count}', 'روابط {count}', 'Liens {count}', 'Ligações {count}'],
   listView: ['List view', '목록 보기', '列表视图', 'Vista de lista', 'सूची दृश्य', 'عرض القائمة', 'Vue en liste', 'Visualização em lista'],
   coverView: ['Cover view', '표지 보기', '封面视图', 'Vista de portadas', 'कवर दृश्य', 'عرض الأغلفة', 'Vue des couvertures', 'Visualização de capas'],
+  'library.folder.root.label': ['Default folder', '기본 폴더', '默认文件夹', 'Carpeta predeterminada', 'डिफ़ॉल्ट फ़ोल्डर', 'المجلد الافتراضي', 'Dossier par défaut', 'Pasta padrão', 'Папка по умолчанию', 'Folder default', 'ডিফল্ট ফোল্ডার', '既定のフォルダー'],
   'library.folder.add.button': ['Add folder', '폴더 추가', '添加文件夹', 'Añadir carpeta', 'फ़ोल्डर जोड़ें', 'إضافة مجلد', 'Ajouter un dossier', 'Adicionar pasta', 'Добавить папку', 'Tambah folder', 'ফোল্ডার যোগ করুন', 'フォルダーを追加'],
   createFolder: ['Create folder', '폴더 만들기', '创建文件夹', 'Crear carpeta', 'फ़ोल्डर बनाएँ', 'إنشاء مجلد', 'Créer un dossier', 'Criar pasta'],
   renameFolder: ['Rename folder', '폴더 이름 변경', '重命名文件夹', 'Cambiar nombre de carpeta', 'फ़ोल्डर का नाम बदलें', 'إعادة تسمية المجلد', 'Renommer le dossier', 'Renomear pasta'],

@@ -72,6 +72,7 @@ import { subscribeTagDetailsChanges, tagNameFromPath, tagPath } from '../model/t
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { RSC } from './resource.js';
 import SidebarFolderSection from './SidebarFolderSection.js';
+import RootFolderBadge from '../components/RootFolderBadge.js';
 import { pdfitAppearancePreferenceModel } from '../model/appearancePreference.js';
 import { backgroundSyncModel } from '../model/backgroundSyncModel.js';
 import { useLibraryPointerDrag } from '../components/LibraryDragHandle.js';
@@ -952,12 +953,13 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           <ListItemText
             primary={
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                <Typography noWrap variant="body2" translate="no" sx={{ fontSize: '0.8rem', flex: 1 }}>
-                    {label}
+                <Typography noWrap variant="body2" translate="no" sx={{ fontSize: '0.8rem' }}>
+                  {label}
                 </Typography>
+                {folder.isRoot && <RootFolderBadge />}
                 <Typography
                   variant="caption"
-                  sx={{ color: selected ? sidebarTextPrimary : sidebarTextDisabled, fontSize: '0.68rem', flexShrink: 0, minWidth: 32, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
+                  sx={{ marginInlineStart: 'auto', color: selected ? sidebarTextPrimary : sidebarTextDisabled, fontSize: '0.68rem', flexShrink: 0, minWidth: 32, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
                 >
                   {t('pdfCount', { count: folder.pdfCount })}
                 </Typography>
