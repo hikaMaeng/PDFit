@@ -7,6 +7,7 @@ import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import PlaylistAddIcon from '@mui/icons-material/PlaylistAdd';
+import VoiceOverOffOutlinedIcon from '@mui/icons-material/VoiceOverOffOutlined';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { pageOcrModel } from '../model/pageOcr.js';
 import { pageSpeechScriptModel as script } from '../model/pageSpeechScript.js';
@@ -62,7 +63,7 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
       </Box>}
       {lines?.length ? <Box component="ol" sx={{ mt: 0, mb: 0, paddingInlineStart: 3 }}>
         {lines.map((sentence, index) => <SpeechLine key={value?.lineIds?.[index] ?? index}
-          id={value?.lineIds?.[index]} revision={revision} index={index} sentence={sentence} locked={locked} />)}
+          id={value?.lineIds?.[index]} revision={revision} index={index} sentence={sentence} />)}
       </Box> : lines ? <Typography variant="body2">{t(RSC.VIEWER_OCR_SPEECH_EMPTY_MESSAGE)}</Typography> : null}
     </>}
   </Box>;
@@ -79,7 +80,7 @@ function useSpeechLine({ id, revision, index }: LineProps) {
   const requested = useSyncExternalStore(pageSpeechModel.subscribeLines, readRequested, readRequested);
   const playback = useSyncExternalStore(pageSpeechModel.subscribeLines, readPlayback, readPlayback);
   const status: keyof typeof statusStyle = cached ? 'received' : requested ? 'requested' : 'pending';
-  return { status, playback, cached };
+  return { status, playback };
 }
 
 type Navigation = { onPage: (page: number) => void };
@@ -125,11 +126,10 @@ const SpeechProgress = memo(function SpeechProgress(props: LineProps & Navigatio
         outline: playback === 'playing' ? '1px solid #fff' : undefined, outlineOffset: '-1px' } }} />;
 });
 
-const SpeechLine = memo(function SpeechLine(props: LineProps & { sentence: string; locked: boolean }) {
+const SpeechLine = memo(function SpeechLine(props: LineProps & { sentence: string }) {
   const { t } = usePdfitI18n();
-  const { id, index, sentence, locked, revision } = props;
-  const { status, playback, cached } = useSpeechLine(props);
-  const clearLabel = t(RSC.VIEWER_OCR_SPEECH_CACHE_DELETE_BUTTON);
+  const { index, sentence, revision } = props;
+  const { status, playback } = useSpeechLine(props);
   const activeRow = useRef<HTMLLIElement>(null);
   const active = playback === 'playing' || playback === 'paused';
   useLayoutEffect(() => {
@@ -141,15 +141,8 @@ const SpeechLine = memo(function SpeechLine(props: LineProps & { sentence: strin
     sx={{ borderRadius: .5, mb: .25, px: .5, bgcolor: active ? 'action.selected' : undefined,
       color: (theme) => status === 'requested' && theme.palette.mode === 'dark' ? theme.palette.warning.light : statusStyle[status].text,
       '&::marker': { fontVariantNumeric: 'tabular-nums' } }}>
-    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-      <Box dir="auto" title={t(statusStyle[status].label)}
-        sx={{ minWidth: 0, overflowWrap: 'anywhere' }}><PdfitMarkdown body={sentence} /></Box>
-      <IconButton size="small" aria-label={clearLabel} title={clearLabel} disabled={!cached || locked} onClick={() => {
-        if (!id) return;
-        pageOcrModel.resetSpeech();
-        void script.clearAudio(id);
-      }}><DeleteOutlineIcon fontSize="inherit" /></IconButton>
-    </Box>
+    <Box dir="auto" title={t(statusStyle[status].label)}
+      sx={{ overflowWrap: 'anywhere' }}><PdfitMarkdown body={sentence} /></Box>
   </Box>;
 });
 
@@ -184,6 +177,9 @@ const SpeechDraftLine = memo(function SpeechDraftLine({ index, disabled }: { ind
   const { t } = usePdfitI18n();
   const readText = () => script.draft?.[index]?.text ?? '';
   const text = useSyncExternalStore(script.subscribe, readText, readText);
+  const readCached = () => script.audioReady(script.draft?.[index]?.id);
+  const cached = useSyncExternalStore(script.subscribe, readCached, readCached);
+  const clearLabel = t(RSC.VIEWER_OCR_SPEECH_CACHE_DELETE_BUTTON);
   const insert = t(RSC.VIEWER_OCR_SPEECH_LINE_INSERT_BUTTON);
   const remove = t(RSC.VIEWER_OCR_SPEECH_LINE_DELETE_BUTTON);
   return <Box component="li">
@@ -191,6 +187,8 @@ const SpeechDraftLine = memo(function SpeechDraftLine({ index, disabled }: { ind
       <TextField fullWidth size="small" value={text} autoFocus={index === 0 || text === ''}
         disabled={disabled} inputProps={{ 'aria-label': t(RSC.VIEWER_OCR_SPEECH_LINE_EDIT_LABEL, { line: index + 1 }), dir: 'auto' }}
         onChange={(event) => script.changeLine(index, event.target.value)} />
+      {cached && <IconButton size="small" aria-label={clearLabel} title={clearLabel} disabled={disabled}
+        onClick={() => script.clearDraftAudio(index)}><VoiceOverOffOutlinedIcon fontSize="small" /></IconButton>}
       <IconButton size="small" aria-label={insert} title={insert} disabled={disabled}
         onClick={() => script.insertLine(index)}><PlaylistAddIcon fontSize="small" /></IconButton>
       <IconButton size="small" aria-label={remove} title={remove} disabled={disabled}

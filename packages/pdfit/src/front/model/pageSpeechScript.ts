@@ -3,7 +3,7 @@ import { fetchPageSpeechScript, managePageSpeechScript } from '../api/pageSpeech
 import { refreshExistingOcrScan } from './ocrScanModel.js';
 
 type Scope = { input: PageSpeechRequest; fileRevision?: string | null; key: string };
-type Operation = 'loading' | 'generating' | 'saving' | 'deleting' | 'clearingAudio';
+type Operation = 'loading' | 'generating' | 'saving' | 'deleting';
 type DraftLine = SpeechLineEdit & { key: number };
 
 const keyFor = ({ folder, filename, pageIndex, revision }: PageSpeechRequest, fileRevision?: string | null) =>
@@ -25,7 +25,7 @@ class PageSpeechScriptModel {
   private draftKey = 0;
   private readonly listeners = new Set<() => void>();
 
-  get locked() { return this.draft !== undefined || this.confirming || this.pending === 'saving' || this.pending === 'deleting' || this.pending === 'clearingAudio'; }
+  get locked() { return this.draft !== undefined || this.confirming || this.pending === 'saving' || this.pending === 'deleting'; }
   getLocked = () => this.locked;
   private generation?: Promise<string | undefined>;
   get generating() { return this.pending === 'generating' ? this.generation : undefined; }
@@ -161,11 +161,12 @@ class PageSpeechScriptModel {
       managePageSpeechScript({ ...input, scriptRevision, lines }, fileRevision, 'edit', signal));
   };
 
-  clearAudio(id: string) {
-    const scriptRevision = this.value?.scriptRevision;
-    if (this.locked || !scriptRevision || !this.value?.audioReady?.includes(id)) return;
-    return this.run('clearingAudio', ({ input, fileRevision }, signal) =>
-      managePageSpeechScript({ ...input, scriptRevision, clearAudioId: id }, fileRevision, 'edit', signal));
+  clearDraftAudio(index: number) {
+    const line = this.draft?.[index];
+    if (this.pending || !line || !this.audioReady(line.id)) return;
+    // Saving a line without its old ID drops only that line's cached audio.
+    delete line.id;
+    this.emit(true);
   }
 
   remove = () => {

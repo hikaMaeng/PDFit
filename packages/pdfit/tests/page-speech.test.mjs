@@ -506,6 +506,11 @@ test('line audio survives restart and insertion; editing, clearing and OCR delet
   assert.equal(jumped.filter(e => e.type === 'chunk').length, 3);
   assert.equal(jumped.at(-1).type, 'done');
   assert.deepEqual((await status()).audioReady, reordered.lineIds);
+  const withoutAudio = await edit(reordered, { lines: reordered.sentences.map((text, index) =>
+    index === 1 ? { text } : { text, id: reordered.lineIds[index] }) });
+  assert.deepEqual(withoutAudio.sentences, reordered.sentences);
+  assert.deepEqual(withoutAudio.audioReady, reordered.lineIds.filter((_, index) => index !== 1));
+  assert.equal(await audio.read(selected, profile), null);
   assert.equal((await request('/speech/script', { scriptRevision: during.scriptRevision, clearAudioId: keep }, 'PUT')).status, 409);
   assert.equal((await request('/ocr/page', undefined, 'DELETE')).status, 204);
   assert.equal(await ocr.getCachedPage(input.folder, input.filename, 0), null);
