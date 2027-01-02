@@ -30,6 +30,7 @@ export const settingsKeys = {
   openaiCompatible: 'aiServerOpenAiCompatible',
   lmStudio: 'aiServerLmStudio',
   noDefaultModel: 'noDefaultAiModel',
+  narrationFallback: 'settings.narration.fallback.label',
   legacyDefault: 'legacyAiModelDefault',
   modelError: 'aiModelSettingsError',
   addLlm: 'addLlmCandidate',
@@ -64,6 +65,7 @@ export const roleLabels = {
 
 export const defaultModelLabels = {
   llm: 'defaultLlm',
+  narration: 'settings.narration.default.label',
   embedding: 'defaultEmbedding',
   ocr: 'settings.ocr.default.label',
   tts: 'settings.speech.default.label',

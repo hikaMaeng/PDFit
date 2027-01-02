@@ -76,7 +76,7 @@ export function createSettingsRouter(
       } else if (modelRole !== 'embedding') {
         await embedding.store.transaction(async (client) => {
           await store.lockDefaults(client);
-          if (modelRole === 'llm') await store.selectLlm(client, selected);
+          if (modelRole === 'llm' || modelRole === 'narration') await store.selectLlm(client, selected, modelRole);
           else await store.selectMedia(client, modelRole, selected);
         });
       } else {

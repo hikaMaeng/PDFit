@@ -10,7 +10,7 @@ export const DEFAULT_TTS_VOICE = 'alloy';
 export const MEDIA_MODEL_TEXT_LIMIT = 300;
 export const MEDIA_MODEL_ROLES = ['ocr', 'image', 'imageEdit', 'video', 'tts'] as const;
 export const DEFAULT_MEDIA_MODEL_ROLES = ['ocr', 'tts', 'image'] as const;
-export const DEFAULT_AI_MODEL_ROLES = ['llm', 'embedding', ...DEFAULT_MEDIA_MODEL_ROLES] as const;
+export const DEFAULT_AI_MODEL_ROLES = ['llm', 'narration', 'embedding', ...DEFAULT_MEDIA_MODEL_ROLES] as const;
 export const MEDIA_MODEL_LIMIT = 64;
 
 export type AiMediaModelRole = typeof MEDIA_MODEL_ROLES[number];

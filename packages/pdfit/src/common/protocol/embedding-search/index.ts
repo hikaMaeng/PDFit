@@ -111,6 +111,7 @@ export interface ModelChoice { serverId: number; modelId: string }
 export interface DefaultAiModels extends Record<DefaultMediaModelRole, ModelChoice | null> {
   llm: ModelChoice | null;
   llmExplicit: boolean;
+  narration: ModelChoice | null;
   embedding: ModelChoice | null;
   concurrency: DefaultAiModelConcurrency;
   timeoutMinutes: Record<DefaultAiModelRole, number>;

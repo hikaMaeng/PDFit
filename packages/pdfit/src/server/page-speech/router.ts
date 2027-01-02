@@ -17,14 +17,16 @@ import { splitPageSpeechText } from './prompt.js';
 import { streamPageSpeech, type SpeechEndpoint } from './synthesis.js';
 import { speechAudioProfile, type PageSpeechAudioCache } from './audioCache.js';
 
+type ScriptModel = Omit<SpeechEndpoint, 'voice'> & { ocrConcurrency?: number; preferences?: import('../../common/protocol/ai-model/index.js').ChatSettings };
 export type PageSpeechOptions = {
-  resolveModel(): Promise<(Omit<SpeechEndpoint, 'voice'> & { ocrConcurrency?: number; preferences?: import('../../common/protocol/ai-model/index.js').ChatSettings }) | null>;
+  resolveModel(): Promise<ScriptModel | null>;
+  resolveNarration?(): Promise<ScriptModel | null>;
   resolveSpeech(): Promise<SpeechEndpoint | null>;
   request?: typeof fetch;
   audioCache?: PageSpeechAudioCache;
 };
 
-export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | 'getPageSpeechScript' | 'savePageSpeechScript' | 'withPageEdit' | 'summarySource' | 'saveSummary'>,
+export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | 'renderPageImage' | 'getPageSpeechScript' | 'savePageSpeechScript' | 'withPageEdit' | 'summarySource' | 'saveSummary'>,
   options: PageSpeechOptions, edits?: PageEditCoordinator) {
   const router = Router();
   const plan = createPageSpeechPlanner(ocr, options);
@@ -176,7 +178,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       if (!scriptOnly || req.get('Accept') === AI_MODEL_EVENT_STREAM) {
         stream = openEventStream<PageSpeechEvent>(res, AI_MODEL_EVENT_STREAM);
       }
-      const planned = saved ?? await plan(input, page!.text, clientSignal);
+      const planned = saved ?? await plan(input, page!.text, clientSignal, page!.edited);
       if (scriptOnly && (res.destroyed || clientSignal.aborted)) return;
       const script = await withAudioStatus(planned, scriptOnly ? undefined : speech);
       if (!saved && (await read())?.revision !== revision) { fail(409, 'changed'); return; }

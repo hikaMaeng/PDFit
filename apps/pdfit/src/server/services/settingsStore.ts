@@ -10,6 +10,7 @@ export type { AiServer, AiServerInput, AiServerType } from '@pdfit/pdfit/common/
 
 const concurrencyKey = (role: DefaultAiModelRole) => `default-${role}-concurrency-v1`;
 const timeoutKey = (role: DefaultAiModelRole) => `default-${role}-timeout-minutes-v1`;
+const DEFAULT_NARRATION_CONCURRENCY = 16;
 const concurrencyKeys = DEFAULT_AI_MODEL_ROLES.map(concurrencyKey);
 const timeoutKeys = DEFAULT_AI_MODEL_ROLES.map(timeoutKey);
 
@@ -60,6 +61,7 @@ export function candidatesWithIds<T extends { id?: string }>(candidates: T[] | u
 export class PostgresSettingsStore {
   readonly queues = {
     llm: new AiModelQueue(),
+    narration: new AiModelQueue(),
     embedding: new AiModelQueue(),
     ocr: new AiModelQueue(),
     tts: new AiModelQueue(),
@@ -175,7 +177,7 @@ export class PostgresSettingsStore {
       await client.query('BEGIN');
       await client.query('LOCK TABLE app_settings IN SHARE ROW EXCLUSIVE MODE');
       const { rows } = await client.query<{ key: string; value: string }>(
-        "SELECT key, value FROM app_settings WHERE key IN ('default-ocr-v1','default-tts-v1','default-image-v1','default-llm-v1') OR key = ANY($1)",
+        "SELECT key, value FROM app_settings WHERE key IN ('default-ocr-v1','default-tts-v1','default-image-v1','default-llm-v1','default-narration-v1') OR key = ANY($1)",
         [[...concurrencyKeys, ...timeoutKeys]]);
       const settings = new Map(rows.map(({ key, value }) => [key, value]));
       const servers = await this.listAiServers(client);
@@ -204,7 +206,7 @@ export class PostgresSettingsStore {
         for (const [index, role] of DEFAULT_AI_MODEL_ROLES.entries()) {
           const key = concurrencyKeys[index];
           if (settings.has(key)) continue;
-          let limit = DEFAULT_AI_MODEL_CONCURRENCY;
+          let limit = role === 'narration' ? DEFAULT_NARRATION_CONCURRENCY : DEFAULT_AI_MODEL_CONCURRENCY;
           if (role === 'tts' && tts) limit = 3;
           if (role === 'llm' || role === 'ocr') {
             const server = chosen[role];
@@ -419,8 +421,11 @@ export class PostgresSettingsStore {
       }
 
       const [after] = await this.listAiServers(client, id);
-      if (defaults.llm?.serverId === id && !after.llmCandidates.some((candidate) => candidate.id === defaults.llm?.modelId)) {
-        throw new ActiveModelConflict('Choose another default LLM or clear the selection', 'llm');
+      for (const role of ['llm', 'narration'] as const) {
+        const choice = defaults[role];
+        if (choice?.serverId === id && !after.llmCandidates.some(candidate => candidate.id === choice.modelId)) {
+          throw new ActiveModelConflict('Choose another default LLM or clear the selection', role);
+        }
       }
       let headersChanged = false;
       if (input.removeDefaultEmbeddingId !== undefined) {
@@ -462,8 +467,7 @@ export class PostgresSettingsStore {
     try {
       await client.query('BEGIN');
       const defaults = await this.lockDefaults(client);
-      if ([defaults.llm, defaults.embedding, ...DEFAULT_MEDIA_MODEL_ROLES.map((role) => defaults[role])]
-        .some((choice) => choice?.serverId === id)) throw new ActiveModelConflict('Clear the active model selections first');
+      if (DEFAULT_AI_MODEL_ROLES.some(role => defaults[role]?.serverId === id)) throw new ActiveModelConflict('Clear the active model selections first');
       const result = await client.query('DELETE FROM ai_servers WHERE id = $1', [id]);
       await client.query('COMMIT');
       return (result.rowCount ?? 0) > 0;
@@ -481,16 +485,20 @@ export class PostgresSettingsStore {
   async defaultModels(db: Pool | PoolClient = this.pool): Promise<DefaultAiModels> {
     const { rows: [row] } = await db.query<DefaultAiModels>(`
       SELECT llm.value::jsonb AS llm, llm.key IS NOT NULL AS "llmExplicit", c.model_choice AS embedding,
-        ocr.value::jsonb AS ocr, tts.value::jsonb AS tts, image.value::jsonb AS image,
+        narration.value::jsonb AS narration, ocr.value::jsonb AS ocr, tts.value::jsonb AS tts, image.value::jsonb AS image,
         (SELECT jsonb_object_agg(split_part(key, '-', 2), value::int) FROM app_settings WHERE key = ANY($1)) AS concurrency,
         (SELECT jsonb_object_agg(split_part(key, '-', 2), value::int) FROM app_settings WHERE key = ANY($2)) AS "timeoutMinutes"
       FROM embedding_control c
       LEFT JOIN app_settings llm ON llm.key = 'default-llm-v1'
+      LEFT JOIN app_settings narration ON narration.key = 'default-narration-v1'
       LEFT JOIN app_settings ocr ON ocr.key = 'default-ocr-v1'
       LEFT JOIN app_settings tts ON tts.key = 'default-tts-v1'
       LEFT JOIN app_settings image ON image.key = 'default-image-v1'
       WHERE c.singleton
     `, [concurrencyKeys, timeoutKeys]);
+    // Accounts opened before the new limits have been seeded still use the same defaults.
+    row.concurrency.narration ??= DEFAULT_NARRATION_CONCURRENCY;
+    row.timeoutMinutes.narration ??= AI_MODEL_DEFAULT_TIMEOUT_MINUTES;
     return row;
   }
 
@@ -519,12 +527,12 @@ export class PostgresSettingsStore {
     return { server, model, headers, requestQueue: this.queues[role], timeoutMs: aiModelTimeoutMs(settings.timeoutMinutes[role]) };
   }
 
-  async selectLlm(client: PoolClient, choice: ModelChoice | null): Promise<void> {
+  async selectLlm(client: PoolClient, choice: ModelChoice | null, role: 'llm' | 'narration' = 'llm'): Promise<void> {
     if (choice && !(await this.listAiServers(client, choice.serverId))[0]?.llmCandidates.some((model) => model.id === choice.modelId)) {
       throw new ActiveModelConflict('LLM candidate no longer exists');
     }
-    await client.query(`INSERT INTO app_settings(key, value) VALUES ('default-llm-v1', $1)
-      ON CONFLICT (key) DO UPDATE SET value = excluded.value`, [JSON.stringify(choice)]);
+    await client.query(`INSERT INTO app_settings(key, value) VALUES ($1, $2)
+      ON CONFLICT (key) DO UPDATE SET value = excluded.value`, [`default-${role}-v1`, JSON.stringify(choice)]);
   }
 
   async embeddingEndpoint(choice: ModelChoice, db: Pool | PoolClient = this.pool): Promise<(EmbeddingEndpoint & { version: string }) | null> {
@@ -534,6 +542,17 @@ export class PostgresSettingsStore {
     const { timeoutMinutes } = await this.defaultModels(db);
     return { model, baseUrl: server.url, headers: server.headers, version: server.connectionVersion,
       requestQueue: this.queues.embedding, timeoutMs: aiModelTimeoutMs(timeoutMinutes.embedding) };
+  }
+
+  async resolveNarration() {
+    const { narration, timeoutMinutes } = await this.defaultModels();
+    if (!narration) return null;
+    const [server] = await this.listAiServers(this.pool, narration.serverId);
+    const candidate = server?.llmCandidates.find(entry => entry.id === narration.modelId);
+    if (!candidate) throw new ActiveModelConflict('Narration model no longer exists', 'narration');
+    const headers = Object.fromEntries(Object.entries(server.headers).filter(([name]) => name.toLowerCase() !== 'x-apibond-model'));
+    return { baseUrl: server.url, model: candidate.name, headers, preferences: candidate,
+      requestQueue: this.queues.narration, timeoutMs: aiModelTimeoutMs(timeoutMinutes.narration) };
   }
 
   async resolveLlm(provided?: AiServer[]): Promise<ResolvedLlm | null> {

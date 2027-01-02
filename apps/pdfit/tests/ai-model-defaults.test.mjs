@@ -124,13 +124,14 @@ test('media defaults survive upgrade, switch across servers, and prevent deletin
   assert.equal((await settings.resolveMedia('ocr')).model.name, 'legacy-llm');
   assert.equal((await settings.resolveMedia('tts')).model.voice, 'old-voice');
   assert.equal(await settings.resolveMedia('image'), null);
-  assert.deepEqual((await settings.defaultModels()).concurrency, { llm: 3, ocr: 3, embedding: 1, tts: 3, image: 1 });
-  assert.deepEqual(parseDefaultAiModels(await settings.defaultModels()).timeoutMinutes, { llm: 14, ocr: 14, embedding: 1, tts: 14, image: 20 });
+  assert.deepEqual((await settings.defaultModels()).concurrency, { llm: 3, narration: 16, ocr: 3, embedding: 1, tts: 3, image: 1 });
+  assert.deepEqual(parseDefaultAiModels(await settings.defaultModels()).timeoutMinutes, { llm: 14, narration: 20, ocr: 14, embedding: 1, tts: 14, image: 20 });
   assert.equal((await settings.listAiServers())[0].ocrConcurrency, undefined);
   await settings.loadConcurrency();
   assert.equal((await settings.resolveLlm()).requestQueue.limit, 3);
   await Promise.all([
     settings.setDefaultLimits('llm', 2, 9),
+    settings.setDefaultLimits('narration', 8, 5),
     settings.setDefaultLimits('ocr', 4, 7),
     settings.setDefaultLimits('tts', 6, 3),
     settings.setDefaultLimits('image', undefined, 31),
@@ -143,8 +144,8 @@ test('media defaults survive upgrade, switch across servers, and prevent deletin
   const restarted = new PostgresSettingsStore(pool);
   await restarted.loadConcurrency();
   assert.equal((await restarted.resolveMedia('tts')).requestQueue.limit, 6);
-  assert.deepEqual((await restarted.defaultModels()).concurrency, { llm: 2, ocr: 4, embedding: 1, tts: 6, image: 1 });
-  assert.deepEqual((await restarted.defaultModels()).timeoutMinutes, { llm: 9, ocr: 7, embedding: 2, tts: 3, image: 31 });
+  assert.deepEqual((await restarted.defaultModels()).concurrency, { llm: 2, narration: 8, ocr: 4, embedding: 1, tts: 6, image: 1 });
+  assert.deepEqual((await restarted.defaultModels()).timeoutMinutes, { llm: 9, narration: 5, ocr: 7, embedding: 2, tts: 3, image: 31 });
 
   const next = await settings.createAiServer({
     name: 'New', url: 'http://second.test/v1', type: 'openai-compat',
@@ -170,6 +171,20 @@ test('media defaults survive upgrade, switch across servers, and prevent deletin
       assert.deepEqual(selected.candidate, second.llmCandidates[index]);
     }
     await settings.selectLlm(connection, null);
+    assert.equal(await settings.resolveNarration(), null);
+    const narration = { serverId: next, modelId: second.llmCandidates[1].id };
+    await settings.selectLlm(connection, narration, 'narration');
+    assert.deepEqual(parseDefaultAiModels(await restarted.defaultModels()).narration, narration);
+    assert.equal(await settings.resolveLlm(), null);
+    const endpoint = await restarted.resolveNarration();
+    assert.equal(endpoint.model, 'new');
+    assert.equal(endpoint.timeoutMs, 300_000);
+    assert.equal(endpoint.requestQueue.limit, 8);
+    assert.equal(endpoint.requestQueue, restarted.queues.narration);
+    assert.deepEqual(endpoint.headers, { 'X-Fixture': 'selected-server' });
+    await assert.rejects(settings.deleteAiServer(next), /active model/);
+    await assert.rejects(settings.updateAiServer(next, { llmCandidates: [] }), { role: 'narration' });
+    await settings.selectLlm(connection, null, 'narration');
   } finally { connection.release(); }
   const embedding = await settings.embeddingEndpoint({ serverId: next, modelId: registered.embeddingCandidates[0].id });
   assert.equal(embedding.timeoutMs, 120_000);

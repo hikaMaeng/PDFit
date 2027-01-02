@@ -41,7 +41,7 @@ export function DefaultModelSelects({ servers, model }: { servers: AiServer[]; m
       <Stack spacing={1.75} sx={{ minWidth: 545 }}>
         {DEFAULT_AI_MODEL_ROLES.map((role) => {
           const options = servers.flatMap((server) => {
-            const candidates = role === 'llm' ? server.llmCandidates : role === 'embedding' ? server.embeddingCandidates
+            const candidates = role === 'llm' || role === 'narration' ? server.llmCandidates : role === 'embedding' ? server.embeddingCandidates
               : server.mediaCandidates.filter((candidate) => candidate.role === role);
             return candidates.flatMap((candidate) => {
               if (!candidate.id) return [];
@@ -66,7 +66,7 @@ export function DefaultModelSelects({ servers, model }: { servers: AiServer[]; m
                 void model.update({ role, choice });
               }}>
                 {legacy && <MenuItem value="legacy" disabled>{t(keys.legacyDefault)}{options[0] ? ` · ${options[0].name}` : ''}</MenuItem>}
-                <MenuItem value="">{t(keys.noDefaultModel)}</MenuItem>
+                <MenuItem value="">{t(role === 'narration' ? keys.narrationFallback : keys.noDefaultModel)}</MenuItem>
                 {options.map((option) => <MenuItem key={choiceValue(option)} value={choiceValue(option)}>{option.name}</MenuItem>)}
               </TextField>
               <RoleLimits model={model} role={role} disabled={disabled} />

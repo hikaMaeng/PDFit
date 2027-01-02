@@ -286,7 +286,7 @@ The shared [AI completion transport](../src/server/services/aiModelRequest.ts#st
 
 The [completion transport](../src/server/services/inferencePolicy.ts#completionBody) rejects requests that set an [output token limit](../src/server/services/llm-output-token-parameters.json) before contacting the model. The [source check](../scripts/check-llm-request-parameters.mjs) applies the same list in the official builds and `verify:repo`. The transport reads the complete answer and reasoning stream without a cumulative character limit.
 
-Free gives each account's default LLM, OCR, embedding, TTS, and image role its own [request queue](../src/server/services/aiModelQueue.ts#AiModelQueue). Roles use their own limits even when the URL and model match. Bot2 and tagging take precedence over background LLM work. Explicit page OCR takes precedence over scans. Equal-priority requests start in enqueue order. A request holds its slot until its response body settles. [Default AI model settings](../../../apps/pdfit/docs/api.md#기본-ai-모델)
+Free gives each account's default LLM, narration, OCR, embedding, TTS, and image role its own [request queue](../src/server/services/aiModelQueue.ts#AiModelQueue). Roles use their own limits even when the URL and model match. Bot2 and tagging take precedence over background LLM work. Explicit page OCR takes precedence over scans. Equal-priority requests start in enqueue order. A request holds its slot until its response body settles. [Default AI model settings](../../../apps/pdfit/docs/api.md#기본-ai-모델)
 
 The [model deadline](../src/server/services/aiModelRequest.ts#streamAiCompletion) starts when a worker takes the request and covers response headers and the full body. Free passes the selected server's `requestTimeoutMinutes` to OCR, Bot2, display translation, and model-based tagging. Calls without a configured deadline get 20 minutes. The [Free transport](../../../apps/pdfit/src/server/services/aiModelFetch.ts#fetchAiModel) uses the request's abort signal for both headers and body.
 
@@ -412,12 +412,23 @@ character quota. Streaming audio uses a per-sentence byte limit.
 Use the zero-based page index and OCR revision returned by `GET /api/ocr/page`.
 Include the PDF revision header when the viewer has one. The
 [speech route](../src/server/page-speech/router.ts#createPageSpeechRouter)
-reads saved OCR, then the default LLM selects text in source order.
-PDFit removes captions, panel labels, parenthetical asides and table rows from
+checks the saved OCR revision and reuses any saved script. For a new script, the
+account's `narration` selection determines the input.
+
+- With a vision model selected, PDFit sends the page JPEG (long edge up to 1,024 pixels)
+  and includes manually edited OCR when available. It checks repeated OCR phrases locally. The [prompt](../src/server/page-speech/narration.ts)
+  asks for body sentences in reading order, skipping captions, code blocks and duplicate
+  glosses. The model returns sentence text, so users should check technical terms and numbers.
+  An invalid response fails the request without saving a script or calling a second model.
+- With no selection, the default LLM selects text in source order as described below.
+
+In the OCR path, PDFit removes captions, panel labels, parenthetical asides and table rows from
 the narration input, then gives the LLM numbered sentence candidates. The model
 returns an ordered ID array and may suggest spacing changes by ID. PDFit checks
 the order and accepts a suggestion only if removing whitespace gives the original
-character sequence. It saves the selected sentences alongside that OCR revision. An OCR edit or deletion
+character sequence.
+
+Both paths save the sentences alongside that OCR revision. An OCR edit or deletion
 discards the old script. `POST /api/ocr/page/speech/script` accepts the same page
 request and returns `{ sentences, scriptRevision, cached, lineIds, audioReady }`, preparing the script without synthesis.
 The viewer sends `Accept: text/event-stream` to receive keep-alive comments every

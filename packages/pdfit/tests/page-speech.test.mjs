@@ -7,6 +7,8 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import express from 'express';
+import { readNarration } from '../dist/server/page-speech/narration.js';
+import { createPageSpeechPlanner } from '../dist/server/page-speech/script.js';
 import { createPageSpeechRouter } from '../dist/server/page-speech/router.js';
 import { createViewerAiRouter } from '../dist/server/services/viewerAi.js';
 import { hasLegacySpeechBoundaries, pageSpeechCandidates, pageSpeechMessages, readPageSpeechSelection, splitPageSpeechText } from '../dist/server/page-speech/prompt.js';
@@ -40,6 +42,55 @@ test('narration candidates omit figure labels, wrapped captions, tables and nest
   assert.deepEqual(readPageSpeechSelection('{"sentences":[1,2,3]}', literal), literal);
   assert.match(pageSpeechMessages(literal)[0].content, /Do not summarize, rewrite/);
   assert.match(pageSpeechMessages(literal)[0].content, /When unsure, keep the candidate/);
+});
+
+test('visual narration keeps inline terms, removing duplicate glosses and repairing only repeated phrases', () => {
+  const source = '진폭차를 실수부에 넣고, 진폭차를 실수부에 넣습니다.';
+  assert.deepEqual(readNarration('진폭치를 실수부에 넣습니다. Phase1은 그대로 둡니다.', source),
+    ['진폭차를 실수부에 넣습니다.', 'Phase1은 그대로 둡니다.']);
+  assert.deepEqual(readNarration('진폭치를 실수부에 넣습니다.', '진폭차를 실수부에 넣습니다.'), ['진폭치를 실수부에 넣습니다.']);
+  assert.deepEqual(readNarration('미분방정식 differential equation 을 풉니다.\nDCT(discrete cosine transform)와 Laplace Transform을 씁니다.', ''),
+    ['미분방정식을 풉니다.', 'DCT와 Laplace Transform을 씁니다.']);
+  assert.deepEqual(readNarration('<EMPTY>', ''), []);
+});
+
+test('visual narration reads the page once, preserves edits and never caches broken output', async () => {
+  let saved = null;
+  let renders = 0;
+  let answer = '● 미분방정식을 푼다. Phase1을 구한다.\n◆\n| 그림 제목 |\n~~~js\nconst a = 5;\n~~~\n출처] https://example.org';
+  const requests = [];
+  const plan = createPageSpeechPlanner({
+    getPageSpeechScript: async () => saved ?? { sentences: null, scriptRevision: null },
+    renderPageImage: async (...args) => {
+      assert.deepEqual(args, [input.folder, input.filename, 0, 1024]);
+      renders++;
+      return { jpegBase64: 'YWJj' };
+    },
+    savePageSpeechScript: async (...args) => (saved = { sentences: args[5], scriptRevision: changed }),
+  }, {
+    resolveModel: async () => assert.fail('generic LLM'),
+    resolveNarration: async () => ({ baseUrl: 'http://fixture/v1', model: 'vision' }),
+    request: async (_, init) => {
+      requests.push(JSON.parse(init.body));
+      return Response.json({ choices: [{ message: { content: answer } }] });
+    },
+  });
+  const run = (edited = false) => plan(input, original, new AbortController().signal, edited);
+  const [a, b] = await Promise.all([run(), run()]);
+  assert.deepEqual(a.sentences, ['미분방정식을 푼다.', 'Phase1을 구한다.']);
+  assert.deepEqual(a, b);
+  assert.equal((await run()).cached, true);
+  assert.equal(renders, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].model, 'vision');
+  assert.equal(requests[0].messages[0].content[0].image_url.url, 'data:image/jpeg;base64,YWJj');
+  assert.doesNotMatch(requests[0].messages[0].content[1].text, /Running title/);
+  assert.doesNotMatch(requests[0].messages[0].content[1].text, /이름 \| 값/);
+  saved = null;
+  answer = '{"sentences":[1]}';
+  await assert.rejects(run(true), /Expected narration/);
+  assert.match(requests[1].messages[0].content[1].text, /이름 \| 값/);
+  assert.equal(saved, null);
 });
 
 test('citations and section headings preserve the intended sentence boundaries', () => {

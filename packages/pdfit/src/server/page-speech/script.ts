@@ -3,19 +3,20 @@ import { parsePageSpeechSentences, type PageSpeechError, type PageSpeechRequest,
 import type { OcrService } from '../ocr/ocrService.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../services/aiModelRequest.js';
 import { pageSpeechCandidates, pageSpeechMessages, readPageSpeechSelection } from './prompt.js';
+import { narrationMessages, readNarration } from './narration.js';
 import type { PageSpeechOptions } from './router.js';
 
 export class PageSpeechFailure extends Error {
   constructor(readonly status: number, readonly code: PageSpeechError) { super(code); }
 }
 
-type SpeechScriptStore = Pick<OcrService, 'getPageSpeechScript' | 'savePageSpeechScript'>;
+type SpeechScriptStore = Pick<OcrService, 'getPageSpeechScript' | 'savePageSpeechScript' | 'renderPageImage'>;
 type InFlight = { abort: AbortController; promise: Promise<PageSpeechScript>; listeners: number };
 
 export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpeechOptions) {
   const preparing = new Map<string, InFlight>();
 
-  return async (page: PageSpeechRequest, source: string, signal: AbortSignal): Promise<PageSpeechScript> => {
+  return async (page: PageSpeechRequest, source: string, signal: AbortSignal, edited = false): Promise<PageSpeechScript> => {
     signal.throwIfAborted();
     const { folder, filename, pageIndex, revision } = page;
     const cached = await ocr.getPageSpeechScript(folder, filename, pageIndex, revision);
@@ -36,18 +37,26 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
     if (!current || current.abort.signal.aborted) {
       const abort = new AbortController();
       const promise = (async () => {
-        const candidates = pageSpeechCandidates(source);
+        const narration = await options.resolveNarration?.();
+        abort.signal.throwIfAborted();
+        const candidates = narration ? [] : pageSpeechCandidates(source);
         let selected: string[] = [];
-        if (candidates.length) {
-          const model = await options.resolveModel();
+        if (narration || candidates.length) {
+          const model = narration ?? await options.resolveModel();
           if (!model) throw new PageSpeechFailure(503, 'llm_missing');
+          const messages = narration
+            ? narrationMessages(await ocr.renderPageImage(folder, filename, pageIndex, 1024), source, edited)
+            : pageSpeechMessages(candidates);
+          abort.signal.throwIfAborted();
           const answer = await streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
-            model: model.model, messages: pageSpeechMessages(candidates), temperature: 0, reasoning_effort: 'low', ...chatPreferences(model.preferences),
+            model: model.model, messages, temperature: 0, reasoning_effort: narration ? 'none' : 'low',
+            ...(narration && { chat_template_kwargs: { enable_thinking: model.preferences?.reasoning ?? false } }),
+            ...chatPreferences(model.preferences),
           }, {
             context: { kind: 'selection' }, signal: abort.signal, request: options.request, headers: model.headers, timeoutMs: model.timeoutMs,
             requestQueue: model.requestQueue, concurrency: model.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground,
           });
-          selected = readPageSpeechSelection(answer, candidates);
+          selected = narration ? readNarration(answer, source) : readPageSpeechSelection(answer, candidates);
         }
         abort.signal.throwIfAborted();
         if (!parsePageSpeechSentences(selected)) throw new PageSpeechFailure(422, 'too_long');

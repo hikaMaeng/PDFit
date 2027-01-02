@@ -125,7 +125,7 @@ export async function createAccountWorkspace(
       resolveVisionServer: resolveVision, requestVision: modelRequest, embedding,
     },
     pageTranslation: { resolveModel: resolveChat, request: modelRequest },
-    pageSpeech: { resolveModel: resolveChat, resolveSpeech, request: modelRequest },
+    pageSpeech: { resolveModel: resolveChat, resolveNarration: () => settings.resolveNarration(), resolveSpeech, request: modelRequest },
     robo: {
       store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest,
       // Bot keeps the reader's questions. `bot2` is assigned below, before any request arrives.

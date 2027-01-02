@@ -179,6 +179,7 @@ The shared route factories are exported by `@pdfit/pdfit/server`; app-owned sett
 서버를 추가할 때 이름, API 유형, URL을 입력한다. 헤더가 필요하면 **추가 헤더** 오른쪽의 +를 누른다. **공통 설정 저장**을 누르면 창이 열린 채로 모델 추가 버튼이 나타난다. 각 탭에서 모델을 추가하거나 연필 아이콘으로 편집한 뒤 해당 모델의 **저장**을 누른다. 탭을 옮겨도 작성 중인 내용은 남는다. 오른쪽 위 ×로 창을 닫으면 저장하지 않은 내용은 사라진다.
 
 - LLM의 컨텍스트 크기를 처음 편집할 때는 기존 서버의 Bot 설정을 표시한다. 값을 지우면 16,384토큰으로 계산한다. 템퍼처는 0~2 사이에서 정하고 빈칸이면 작업별 기본값을 쓴다. 리즈닝을 켜면 `reasoning_effort`는 `medium`, 끄면 `none`이다. Bot은 입력을 구성할 때 리즈닝 예산만큼 컨텍스트를 비운다. 모델 요청에 출력 상한은 보내지 않는다.
+- **낭독 대본 모델 (이미지 지원)**은 LLM 탭의 후보 중에서 고른다. `narration`에 모델을 지정하면 PDFit이 해당 서버로 페이지 전체의 JPEG를 보낸다. 직접 수정한 OCR은 수정한 문구도 보낸다. 선택을 해제하면 기본 LLM이 저장된 OCR에서 낭독할 문장을 고른다.
 - 임베딩 탭은 현재 서재에서 사용 중인 테이블과 이전에 만든 테이블을 함께 보여 준다. `GET /api/settings/ai-models/embedding-tables`는 테이블 이름, 생성 당시 모델명, 벡터 차원, 유효한 HNSW 인덱스의 차원, 사용 여부를 반환한다. 차원을 확인할 수 없는 칸에는 `—`가 표시된다.
 - OCR에는 템퍼처를, TTS에는 목소리 ID를 지정한다. 영상 길이는 초 단위로 저장한다. PDFit에는 아직 영상 생성 요청 기능이 없다.
 - 이미지 생성 모델과 편집 모델의 품질은 따로 지정한다.
@@ -187,7 +188,7 @@ The shared route factories are exported by `@pdfit/pdfit/server`; app-owned sett
 
 ### 기본값과 요청 대기열
 
-`/api/settings/ai-servers`의 `llmCandidates`, `embeddingCandidates`, `mediaCandidates`에 서버별 후보를 저장한다. `GET /api/settings/ai-models/defaults`는 역할별 모델 선택값, 동시 요청 수(`concurrency`), 타임아웃(`timeoutMinutes`)을 반환한다. 역할은 `llm`, `embedding`, `ocr`, `tts`, `image`다.
+`/api/settings/ai-servers`의 `llmCandidates`, `embeddingCandidates`, `mediaCandidates`에 서버별 후보를 저장한다. `GET /api/settings/ai-models/defaults`는 역할별 모델 선택값, 동시 요청 수(`concurrency`), 타임아웃(`timeoutMinutes`)을 반환한다. 역할은 `llm`, `narration`, `embedding`, `ocr`, `tts`, `image`다.
 
 같은 주소에 `PATCH`로 `{ role, choice }` 또는 `{ role, concurrency?, timeoutMinutes? }`를 보낸다. 제한을 바꿀 때는 두 필드 중 하나 이상을 보낸다. 모델을 고르려면 `{ serverId, modelId }`, 해제하려면 `null`을 `choice`에 넣는다. 임베딩을 고르면 배열 요청과 테이블 준비를 확인한 뒤 선택값을 저장한다.
 
@@ -197,7 +198,7 @@ The shared route factories are exported by `@pdfit/pdfit/server`; app-owned sett
 
 동시 요청 수는 역할마다 1~2,147,483,647의 정수다. 값을 낮추면 실행 중인 호출이 끝나 자리가 날 때까지 새 호출이 기다린다. 타임아웃은 1~35,791분의 정수다. 저장 뒤 준비한 요청에 적용하며, 대기열에서 실행 자리를 얻은 시점부터 모델 응답이 끝날 때까지 잰다. 모델 선택을 바꿔도 그 역할의 수치는 이어진다. 임베딩의 동시 요청 수, 타임아웃, 요청당 텍스트 수를 바꿔도 기존 색인 테이블을 이어 쓴다.
 
-동시 요청 수는 이전 설치의 LLM과 OCR에 기존 공용 대기열 상한을 옮기고, 이미 선택된 TTS는 3으로 이관한다. 나머지 역할과 새 설치는 1로 시작한다. LLM·OCR·TTS·이미지의 타임아웃은 이관 시 선택된 서버의 값으로 시작하며, 모델이 없으면 20분이다. 임베딩 타임아웃은 1분으로 시작한다. [설정 라우터](../src/server/routes/settings.ts#createSettingsRouter) · [설정 이관](../src/server/services/settingsStore.ts#migrateDefaults)
+동시 요청 수는 이전 설치의 LLM과 OCR에 기존 공용 대기열 상한을 옮기고, 이미 선택된 TTS는 3으로 이관한다. 낭독 대본은 동시 요청 16건과 타임아웃 20분으로 시작한다. 나머지 역할의 동시 요청 초깃값은 1이다. LLM·OCR·TTS·이미지의 타임아웃은 이관 시 선택된 서버의 값으로 시작하며, 모델이 없으면 20분이다. 임베딩 타임아웃은 1분으로 시작한다. [설정 라우터](../src/server/routes/settings.ts#createSettingsRouter) · [설정 이관](../src/server/services/settingsStore.ts#migrateDefaults)
 
 `POST /api/search/semantic`은 `{ q, scope?, limit? }`를 받는다. `scope`는 `page-ocr`, `clip-ocr`, `clip-memo`, `book-comment` 중 하나이며 생략하면 모두 검색한다. `limit`은 1~50이다. 응답은 `status`와 `hits`를 담는다. 색인과 원격 호출 상태는 `/api/tasks/status`의 `details.embedding`에서 읽는다. [임베딩 검색과 원문 연결](../../../packages/pdfit/docs/content-search.md#의미-검색)
 
