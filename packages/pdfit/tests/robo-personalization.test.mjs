@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { sectionPath } from '../dist/server/book-bot/robo/selection.js';
 import { generateRoboIdea } from '../dist/server/book-bot/robo/idea.js';
 import { quizDraft, quizPrompt } from '../dist/server/book-bot/robo/quiz.js';
 import { quizPlan } from '../dist/server/book-bot/robo/quizPlan.js';
@@ -21,7 +22,7 @@ async function generate(t, options) {
     resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
     ocr: { pdfPageCount: async () => count, readReferencePage: async (_f, _n, i, _signal, cachedOnly) => { reads.push([i + 1, cachedOnly]); return pages(i + 1); } },
     store: {
-      source: async () => ({ title: '매출', outline: [{ title: '비교', page: 1 }] }),
+      source: async () => ({ title: '매출', outline: [{ title: '비교', page: 1, key: '0', depth: 0 }] }),
       clips: async () => [{ page: 1, comment: '메모' }], comments: async () => [{ body: '의견' }],
       feedback: 'feedback' in options ? options.feedback : { guides: async () => guides, quizTrials: async () => trials },
       robo: { recent: async () => recent, excerpts: async () => [],
@@ -135,13 +136,43 @@ test('an opening requests only a core lesson and accepts two complete sentences 
   assert.equal((await generate(t, { reply: { ...core, parts: [[...parts, '하나 더 써요.'].join(' ')] } })).result, null);
 });
 
+test('the current outline path excludes unrelated siblings, future sections and unvisited chapters', () => {
+  const rows = [
+    { depth: 0, page: null, title: '판매' }, { depth: 1, page: 1, title: '계획' },
+    { depth: 1, page: 4, title: '비교' }, { depth: 2, page: 4, title: '계절성' },
+    { depth: 0, page: 6, title: '배송' },
+  ];
+  assert.deepEqual(sectionPath(rows, 5), ['판매', '비교', '계절성']);
+  assert.deepEqual(sectionPath(rows, 6), ['배송']);
+  assert.deepEqual(sectionPath(null, 1), []);
+});
+
+test('context includes the full ordinary page and same-page evidence but keeps it out of system instructions', async t => {
+  const text = sales.repeat(21).trim();
+  assert.ok(text.length > 2600 && text.length < 6000);
+  const recent = [{ ...idea(5, '매출'.repeat(80)), meta: { lesson: 'core', clue: '여름 매출' } },
+    { ...idea(3), page: 2, meta: { clue: '이전 쪽의 근거' } }];
+  const { calls, reads } = await generate(t, { pages: () => text, recent, reply: core });
+  const { data, system } = calls[0];
+  assert.deepEqual(reads, [[1, false]]);
+  assert.equal(data.current.map(p => p.text).join(''), text);
+  assert.deepEqual(data.sectionPath, ['비교']);
+  assert.equal(data.recent[0].text, recent[0].text);
+  assert.equal(data.recent[0].clue, '여름 매출');
+  assert.ok(!('clue' in data.recent[1]));
+  assert.match(system, /같은 대상/);
+  assert.match(system, /Use sectionPath only/);
+  assert.ok(!system.includes('여름 매출'));
+  assert.equal(calls.length, 1);
+});
+
 test('one request focuses a long page on uncovered material within the input window', async t => {
   const covered = '같은 달의 매출끼리 비교하면 계절에 따른 차이를 줄일 수 있어요. ';
-  const pages = () => covered.repeat(200) + '계약 기간에 따라 배송 비용이 달라져요.';
+  const pages = () => covered.repeat(300) + '계약 기간에 따라 배송 비용이 달라져요.';
   const { calls } = await generate(t, { pages, recent: [{ ...idea(1), page: 1, text: covered }], reply: {} });
   assert.equal(calls.length, 1);
   const sent = calls[0].data.current.map(row => row.text).join('');
-  assert.ok(sent.length <= 2600);
+  assert.ok(sent.length > 2600 && sent.length <= 6000);
   assert.ok(pages().includes(sent));
   assert.match(sent, /배송 비용/);
 });

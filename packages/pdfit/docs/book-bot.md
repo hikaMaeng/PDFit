@@ -28,7 +28,7 @@ The [companion route](../src/server/book-bot/robo/router.ts) runs in the account
 
 ### Lessons and quizzes
 
-Robo chooses and writes a lesson or quiz in one request. On long pages it sends up to 2,600 characters around a passage that recent bubbles have covered least. A scanned page may need a separate OCR pass when no saved text is available. Set the level and length of explanations in the reader card. These settings belong to the book in this tab.
+Robo chooses and writes a lesson or quiz in one request. Robo sends the full page up to 6,000 characters. On longer pages it selects a window around a passage that recent bubbles have covered least. Up to four outline headings help disambiguate terms. Only numbered passages from the page count as evidence for a lesson. A scanned page may need a separate OCR pass when no saved text is available. Set the level and length of explanations in the reader card. These settings belong to the book in this tab.
 
 The [quiz plan](../src/server/book-bot/robo/quizPlan.ts) sets the depth, the way of asking, the spacing and any missed question to ask again from the reader's first answers in this book. A quiz offers three choices. Click one to see the correct answer and a brief explanation of your choice. Earlier quizzes use one shared explanation. Click **Try again** to solve it again. Choosing an answer or restarting gives you another minute.
 
@@ -50,7 +50,7 @@ The comment shows a robot icon. The bubble gets a saved mark next to its page nu
 
 ### How Robo chooses a lesson
 
-If recent history has no bubble for this page and no missed quiz is due, Robo asks for one rule and its reason in two sentences. Otherwise the model chooses a lesson or quiz and writes it in [one request](../src/server/book-bot/robo/selection.ts). The server checks the cited passage and sentence format. No second model checks accuracy or rewrites the result. A rejected response pauses generation. The server remembers up to 256 failed input hashes per account workspace until eviction or restart. Reloading an older viewer with the same page, history, model and preferences skips inference. Changing the source text, settings or feedback changes the hash. **Retry** explicitly requests another attempt. An interrupted request leaves no failure record.
+If recent history has no bubble for this page and no missed quiz is due, Robo asks for one rule and its reason in two sentences. The second sentence explains how the first claim works or where the text applies it. Beginner lessons explain terms, general lessons give a decision criterion and advanced lessons highlight assumptions or exceptions. For subsequent bubbles the model chooses a lesson or quiz and writes it in [one request](../src/server/book-bot/robo/selection.ts). The server checks the cited passage and sentence format. No second model checks accuracy or rewrites the result. A rejected response pauses generation. The server remembers up to 256 failed input hashes per account workspace until eviction or restart. Reloading an older viewer with the same page, history, model and preferences skips inference. Changing the source text, settings or feedback changes the hash. **Retry** explicitly requests another attempt. An interrupted request leaves no failure record.
 
 ## Korean token bias
 

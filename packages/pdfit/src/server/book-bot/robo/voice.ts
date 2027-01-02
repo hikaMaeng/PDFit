@@ -21,7 +21,7 @@ function triples(s: string) {
 }
 
 // Prefer an underused part of this page, even if it falls beyond the initial OCR window.
-export function readingFocus(text: string, language: string, previous: string[], turn: number) {
+export function readingFocus(text: string, language: string, previous: string[], turn: number, windowSize = 2600) {
   const sentences = new Intl.Segmenter(language, { granularity: 'sentence' }).segment(text);
   const passages: { start: number; text: string }[] = [];
   for (const { segment, index } of sentences) {
@@ -30,7 +30,7 @@ export function readingFocus(text: string, language: string, previous: string[],
     else passages.push({ start: index, text: segment });
   }
   const usable = passages.filter(row => compact(row.text).length >= 16);
-  if (!usable.length) return { current: text.slice(0, 2600) };
+  if (!usable.length) return { current: text.slice(0, windowSize) };
   const covered = new Set(previous.flatMap(line => [...triples(line)]));
   const ranked = usable.map((row, i) => {
     const parts = triples(row.text);
@@ -39,8 +39,8 @@ export function readingFocus(text: string, language: string, previous: string[],
     return { ...row, score: hits / parts.size + .03 * order / usable.length };
   });
   const best = ranked.sort((a, b) => a.score - b.score)[0];
-  const start = Math.max(0, Math.min(best.start - 900, text.length - 2600));
-  return { current: text.slice(start, start + 2600), focus: best.text.slice(0, 220).trim() };
+  const start = Math.max(0, Math.min(best.start - Math.floor(windowSize / 3), text.length - windowSize));
+  return { current: text.slice(start, start + windowSize), focus: best.text.slice(0, 220).trim() };
 }
 
 /** The window of a page that still holds `clue`, for asking a missed quiz again. Null when the clue is gone. */

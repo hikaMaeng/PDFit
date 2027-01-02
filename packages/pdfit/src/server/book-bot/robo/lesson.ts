@@ -25,13 +25,36 @@ export function orderedGuides(guides: RoboGuide[]) {
     .map(g => ({ id: 'c' + g.id, when: g.when, do: g.do, ...(g.by === 'reader' && { must: true }) }));
 }
 
+function teachingPrompt(input: RoboInput) {
+  const depth = (input.depth ?? 2) - 1;
+  const ko = input.language === 'ko';
+  return (ko ? [
+    '독자가 지금 읽는 문단에서 헷갈릴 만한 관계 하나를 골라요. 첫 문장을 읽고 생기는 의문에 바로 다음 문장이 답해야 해요. 다른 주제로 넘어가거나 용어를 나열하지 마세요.',
+    '핵심 설명에서는 먼저 무엇이 어떤 조건에서 달라지는지 말해요. 이어서 같은 대상의 이유, 작동 방식, 구별 기준 중 본문이 뒷받침하는 한 가지를 설명해요. 근거에 이유가 없으면 지어내지 말고 그 관계를 어디에 쓰는지 보여 줘요.',
+    '여러 방법이 나오면 한 방법에 집중해요. 비교가 필요하면 두 방법에 같은 기준을 적용해요. 수식이 핵심이면 기호를 읽어 주기보다 어떤 값이 바뀌면 무엇이 달라지는지 설명해요.',
+    '말투는 독자 옆에서 설명하는 해요체로 써요. 첫 문장에서 대상을 직접 부르고 “이 페이지에서는”, “중요해요” 같은 소개와 감탄은 빼요. 전문 용어와 외국어 표기는 본문을 따라요.',
+    ['처음 배우는 독자에게 낯선 용어는 쉬운 말로 풀고 관찰할 수 있는 결과를 먼저 알려 줘요.',
+      '기본 용어를 아는 독자가 원리를 적용할 때 어떤 기준으로 판단할지 알려 줘요.',
+      '숙련된 독자가 놓치기 쉬운 전제, 예외, 적용 한계를 근거가 있을 때 정확히 짚어요.'][depth],
+    '문장 연결 예시로만 참고해요. “평균은 극단적으로 큰 값 하나에도 올라가요. 모든 값을 더한 뒤 개수로 나누기 때문이에요.” 예시의 소재나 수치를 답에 가져오지 마세요.',
+  ] : [
+    'Teach one relationship that could confuse a reader. Each sentence should answer a question raised by the preceding one. Avoid lists of unrelated facts.',
+    'For a core lesson, state what changes under which condition. Follow with the mechanism, a distinction, or an application supported by the same passage. Never invent a cause.',
+    'Compare on one shared criterion. For a formula, describe how the quantities are related. Use the terminology in the passage, without introductions or praise.',
+    ['Explain unfamiliar terms in everyday language and lead with an observable effect.',
+      'Give a practical criterion for applying the rule.',
+      'Identify a precise assumption, exception or boundary when the passage supports it.'][depth],
+  ]).join('\n');
+}
+
 export function lessonPrompt(input: RoboInput, opening: boolean) {
   const ko = input.language === 'ko';
   return [
+    teachingPrompt(input),
     opening ? (ko
-      ? '본문에서 중요한 원리 하나와 그 이유를 해요체 두 문장으로 가르쳐요. 문장마다 한 칸씩 써요. source는 근거 문단 번호예요. {"kind":"core","source":1,"parts":["원리…요.","이유…요."]}'
+      ? '핵심 설명 하나를 정확히 두 문장으로 써요. parts의 각 칸에 문장을 하나씩 넣어요. source는 근거 문단 번호예요. {"kind":"core","source":1,"parts":["원리…요.","이유…요."]}'
       : 'Teach one rule from the page and why it matters. Use its passage number and two short sentences. {"kind":"core","source":1,"parts":["Rule.","Reason."]}')
-    : ko ? '설명은 {"kind":"core","source":1,"parts":["…요.","…요."]}처럼 써. source는 근거 문단 번호, parts는 보통 두 문장이야. 각 문장을 자연스러운 한국어 해요체로 쓰고 “요.”로 끝내. 말투 예시 “기준이 달라져요. 결과를 비교할 수 없어요.” 예시 내용은 쓰지 마. concept만 term도 넣어. example만 가상의 예를 허용해.'
+    : ko ? '설명은 {"kind":"core","source":1,"parts":["…요.","…요."]}처럼 써. source는 근거 문단 번호, parts는 보통 두 문장이야. 각 문장을 자연스러운 한국어 해요체로 쓰고 “요.”로 끝내. concept만 term도 넣어. example은 가정, 적용, 결과 세 칸으로 써. 다른 유형에서 가상의 예를 만들지 마.'
       : 'Lesson JSON: {"kind":"core","source":1,"parts":["...","..."]}. Use a passage number for source. Write the parts in order. Only concept adds term. Only example permits a hypothetical.',
     'Depth: ' + ['beginner', 'general', 'advanced'][(input.depth ?? 2) - 1] +
       '. Per part: ' + ['about 6 words', 'about 10 words', 'one or two detailed sentences'][(input.length ?? 2) - 1] + '.',

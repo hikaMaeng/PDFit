@@ -14,6 +14,8 @@ export function quizPrompt({ level, form, retry }: QuizSpec) {
     'Quiz: ' + style[form] + '. Level: ' + ['recognise one condition', 'apply one condition', 'combine two conditions'][level - 1] + '.',
     retry ? 'For a quiz use ONLY retry.passage. Revisit the same rule in a new situation. Never copy retry.question or retry.choice.'
       : 'Use current. Avoid earlier questions.',
+    'Use a short exact phrase for clue. Test one distinction. Keep choices parallel in wording, comparable in length and mutually exclusive. Avoid invented technical terms and unsupported distractors.',
+    'For each wrong choice, identify the particular condition or relationship the reader missed. Keep each feedback line independent of choice order. Never refer to option numbers.',
     'Check that only answer solves the question. Copy clue verbatim. Explain answer and explain each trap briefly in missed, in order. Each explanation must fit a single short sentence.',
     '{"kind":"quiz","clue":"...","question":"...?","answer":"...","traps":["...","..."],"missed":["...","..."],"explanation":"..."}',
   ].join('\n');

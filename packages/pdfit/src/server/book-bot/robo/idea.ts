@@ -6,7 +6,7 @@ import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../..
 import type { RoboGuide } from '../../../common/protocol/book-bot/roboFeedback.js';
 import { cluePassage, readingFocus } from './voice.js';
 import { draftLesson, orderedGuides, passages } from './lesson.js';
-import { bubblePrompt, readingHistory } from './selection.js';
+import { bubblePrompt, readingHistory, sectionPath } from './selection.js';
 import { quizDraft, type QuizSpec } from './quiz.js';
 import { quizPlan } from './quizPlan.js';
 import type { OcrService } from '../../ocr/ocrService.js';
@@ -31,6 +31,7 @@ export function sparsePage(text: string) {
 }
 
 const TRIALS = 60;
+const PAGE_WINDOW = 6000;
 
 export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, input: RoboInput, signal?: AbortSignal,
   guard?: { failed: Set<string>; manual: boolean; started?: () => void }) {
@@ -59,9 +60,10 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
   signal?.throwIfAborted();
   const text = pageText?.trim() ?? '';
   if (navigationPage(text) || !/\p{L}/u.test(text)) return null;
+  const path = sectionPath(source.outline, page);
   const key = createHash('sha256').update(JSON.stringify([
     book.folder, book.filename, page, language, input.depth ?? 2, input.length ?? 2,
-    model.baseUrl, model.model, model.preferences, text, recent, guides, trials,
+    model.baseUrl, model.model, model.preferences, text, path, recent, guides, trials,
   ])).digest('hex');
   if (guard && !guard.manual && guard.failed.has(key)) return null;
   const { level, form, retry: missed } = quizPlan(trials, recent);
@@ -75,11 +77,11 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
   }
   signal?.throwIfAborted();
   const previous = recent.filter(row => row.page === page).map(row => row.text);
-  const current = text.length > 2600 ? readingFocus(text, language, previous, previous.length).current : text;
+  const current = text.length > PAGE_WINDOW ? readingFocus(text, language, previous, previous.length, PAGE_WINDOW).current : text;
   const sources = passages(current, language);
   const opening = !previous.length && !retry;
   const sent = orderedGuides(guides).filter(g => !opening || g.when === 'all' || g.when === 'line' || g.when === 'core');
-  const data = { page, current: sources, ...readingHistory(recent, trials, page),
+  const data = { page, ...(path.length && { sectionPath: path }), current: sources, ...readingHistory(recent, trials, page),
     ...(sent.length && { guides: sent }), ...(retry && { retry }) };
   const prepared = performance.now();
   let started: number | undefined, headersAt: number | undefined;
