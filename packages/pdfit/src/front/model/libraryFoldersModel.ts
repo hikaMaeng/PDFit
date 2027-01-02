@@ -1,8 +1,10 @@
+import { folderLibraryModel } from './folderLibraryModel.js';
 import { foldersApi, type FolderInfo } from '../api/folders.js';
 import { parentLibraryFolder } from '../../common/protocol/library-folder/index.js';
 
 class LibraryFoldersModel {
   private readonly listeners = new Set<() => void>();
+  private readonly deleting = new Set<string>();
   private revision = 0;
   private request = 0;
   folders: FolderInfo[] = [];
@@ -45,6 +47,25 @@ class LibraryFoldersModel {
         this.loading = false;
         this.emit();
       }
+    }
+  }
+
+  isDeleting(name: string) {
+    return this.deleting.has(name);
+  }
+
+  async remove(name: string) {
+    if (this.isDeleting(name) || !this.folders.some(folder => folder.name === name && !folder.isRoot)) return false;
+    this.deleting.add(name);
+    this.emit();
+    try {
+      await foldersApi.deleteConfirmed(name);
+      folderLibraryModel.drop(name);
+      return true;
+    } finally {
+      this.deleting.delete(name);
+      this.emit();
+      void this.load();
     }
   }
 

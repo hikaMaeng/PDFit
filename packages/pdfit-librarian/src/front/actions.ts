@@ -490,7 +490,6 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
     case 'sharing.inbox': return get('/api/book-sharing/library');
     case 'sharing.grants': return get('/api/book-sharing/outgoing' + bookQuery());
     case 'sharing.send_book': return send('/api/book-sharing', 'POST', { kind: 'book', folder: book().folder, filename: book().filename, recipient: a.recipient });
-    case 'sharing.send_tag': return send('/api/book-sharing', 'POST', { kind: 'tag', tag: a.tag, recipient: a.recipient });
     case 'sharing.revoke': return send(`/api/book-sharing/grants/${encode(a.id)}`, 'DELETE');
     case 'sharing.dismiss': return send(`/api/book-sharing/incoming/${encode(a.id)}`, 'DELETE');
     case 'sharing.book': return get(`/api/book-sharing/books/${encode(a.id)}`);
@@ -606,7 +605,7 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
 
 const confirmationActions = new Set([
   'library.delete_folder', 'library.delete_book', 'library.bulk_change', 'tags.delete', 'tags.delete_all', 'tags.auto_folder',
-  'tag_folders.remove', 'calendar.delete_plan', 'sharing.send_book', 'sharing.send_tag', 'sharing.revoke', 'sharing.dismiss', 'drive.remove_mount',
+  'tag_folders.remove', 'calendar.delete_plan', 'sharing.send_book', 'sharing.revoke', 'sharing.dismiss', 'drive.remove_mount',
   'drive.remove_account', 'drive.clip_delete', 'clips.delete',
   'settings.server_delete', 'settings.model_candidate_delete', 'settings.mcp_delete', 'settings.mcp_create',
 ]);
@@ -657,7 +656,7 @@ export async function approvalFor(command: LibrarianCommand, signal: AbortSignal
   }
   const items = Object.entries(ARG_LABELS).filter(([key]) => typeof args[key] === 'string' || typeof args[key] === 'number').map(([key, label]) => `${label}: ${String(args[key])}`);
   if (typeof args.url === 'string') items.push(`주소: ${endpointLabel(args.url) ?? '?'}`);
-  if (command.action === 'sharing.send_book' || command.action === 'sharing.send_tag') {
+  if (command.action === 'sharing.send_book') {
     const accounts = record((await request('/api/book-sharing/recipients', signal)).data)?.accounts;
     const selected = Array.isArray(accounts) ? accounts.find(account => record(account)?.id === args.recipient) : undefined;
     const email = record(selected)?.email;

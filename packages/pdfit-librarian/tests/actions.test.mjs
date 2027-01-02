@@ -36,6 +36,8 @@ const three = ['a.pdf', 'b.pdf', 'c.pdf'].map(filename => ({ folder: 'F', filena
 
 test('the catalog has unique ids and no viewer action', () => {
   assert.equal(new Set(actionCatalog.map(action => action.id)).size, actionCatalog.length);
+  assert.equal(actionFor('sharing.send_tag'), undefined);
+  assert.equal(actionFor('sharing.send_book').kind, 'change');
   assert.equal(actionCatalog.filter(action => /^(viewer|annotations|translation|speech|index)\./.test(action.id)).length, 0);
   assert.equal(validateActionArgs(actionFor('library.bulk_change'), { operation: 'move', books: [{ folder: 'F', filename: 'a.pdf', toFolder: 'G' }] }), true);
   assert.equal(validateActionArgs(actionFor('library.bulk_change'), { operation: 'move', books: [] }), false);

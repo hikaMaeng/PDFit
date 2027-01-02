@@ -198,7 +198,6 @@ export const actionCatalog: ActionSpec[] = [
   action('sharing.inbox', '받은 책', 'List books shared with the current account.', 'read'),
   action('sharing.grants', '책 공유 상태', 'List existing access grants for one PDF.', 'read', book),
   action('sharing.send_book', '책 공유', 'Share a specific book with an explicitly requested recipient ID from sharing.recipients.', 'change', { ...book, recipient: id }, ['recipient']),
-  action('sharing.send_tag', '태그 책 공유', 'Share every book with a specified tag with the requested recipient.', 'change', { tag: name, recipient: id }, ['tag', 'recipient']),
   action('sharing.revoke', '공유 취소', 'Revoke the explicit grant ID.', 'change', { id }, ['id']),
   action('sharing.dismiss', '받은 책 숨기기', 'Dismiss the shared-book inbox entry by ID.', 'change', { id }, ['id']),
   action('sharing.book', '공유 받은 책 정보', 'Read a shared book and its actual version ID.', 'read', { id }, ['id']),

@@ -139,6 +139,10 @@ export const tagFoldersModel = {
 
   async removeTag(folderName: string, tag: string): Promise<void> {
     replace(folders.map((folder) => folder.name === folderName ? { ...folder, tags: folder.tags.filter((name) => name !== tag) } : folder));
-    try { await tagFoldersApi.removeTag(folderName, tag); } catch (error) { await this.load(); throw error; }
+    try {
+      await tagFoldersApi.removeTag(folderName, tag);
+    } finally {
+      await this.load();
+    }
   },
 };

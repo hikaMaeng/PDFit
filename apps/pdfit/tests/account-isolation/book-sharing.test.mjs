@@ -6,16 +6,47 @@ import path from 'node:path';
 import test from 'node:test';
 import { createPostgresMetadataStore } from '@pdfit/pdfit/server/postgres';
 import { initializeBookSharingAccount, initializeBookSharingControl } from '../../dist/server/book-sharing/schema.js';
-import { adoptSharedBook, cleanSharingStorage, createBookShareStore, readSharedProgress, saveSharedProgress, selectShareBooks } from '../../dist/server/book-sharing/store.js';
+import { adoptSharedBook, cleanSharingStorage, createBookShareStore, readSharedProgress, saveSharedProgress } from '../../dist/server/book-sharing/store.js';
 import { fingerprintPdf, publishStagedPdf, sharedPdfPath } from '../../dist/server/book-sharing/files.js';
 import { localPdfRevision, localPdfStat, createFilesystemService } from '@pdfit/pdfit/server';
 import { createShareSourceResolver, registerShareSource } from '../../dist/server/book-sharing/sources.js';
 import { EventEmitter } from 'node:events';
+import { createBookShareRouter } from '../../dist/server/book-sharing/router.js';
 import { createInboxCopies } from '../../dist/server/book-sharing/copies.js';
 import { createSharedBookUpload } from '../../dist/server/book-sharing/upload.js';
+import { parseShareBooks, parseShareBooksResponse } from '@pdfit/pdfit/common/protocol/book-sharing';
 import { startPostgresFixture } from './pg-fixture.mjs';
 
-test('tag snapshots grant individual immutable PDFs, and matching uploads retain the recipient progress', async () => {
+test('sharing accepts only one explicit PDF and rejects legacy tag requests', () => {
+  const recipient = randomUUID();
+  const book = { kind: 'book', folder: 'Books', filename: 'original.pdf', recipient };
+  assert.deepEqual(parseShareBooks(book), book);
+  assert.equal(parseShareBooks({ kind: 'tag', tag: 'course', recipient }), null);
+  assert.equal(parseShareBooks({ ...book, tag: 'course' }), null);
+  assert.equal(parseShareBooks({ ...book, kind: 'tag', tag: 'course' }), null);
+  assert.deepEqual(parseShareBooksResponse({ count: 1 }), { count: 1 });
+  assert.equal(parseShareBooksResponse({ count: 2 }), null);
+});
+
+function submitShare(router, body) {
+  return new Promise((resolve, reject) => {
+    const response = Object.assign(new EventEmitter(), {
+      status(code) { this.code = code; return this; },
+      json(data) { resolve({ code: this.code, data }); },
+    });
+    router.handle({ method: 'POST', url: '/', body }, response, reject);
+  });
+}
+
+test('the router rejects a tag before looking up recipients or staging a PDF', async () => {
+  const router = createBookShareRouter({ accountId: randomUUID() }, {}, {
+    recipientExists() { assert.fail('unexpected recipient lookup'); },
+  });
+  assert.deepEqual(await submitShare(router, { kind: 'tag', tag: 'course', recipient: randomUUID() }),
+    { code: 400, data: { error: 'INVALID_SHARE' } });
+});
+
+test('individual immutable PDFs and matching uploads retain the recipient progress', async () => {
   const fixture = await startPostgresFixture();
   const temp = await mkdtemp(path.join(tmpdir(), 'pdfit-book-sharing-'));
   const { pool: control, connectAdmin } = fixture;
@@ -51,12 +82,6 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     await writeFile(path.join(books, 'original.pdf'), input);
     await senderStore.syncBooks([{ folder: 'Books', filename: 'original.pdf', size: input.length, modified_at: '0' }]);
     await senderStore.addTag('Books', 'original.pdf', 'course');
-    const captured = await selectShareBooks(a, { kind: 'tag', tag: 'course' });
-    await senderStore.syncBooks([{ folder: 'Books', filename: 'later.pdf', size: 1, modified_at: '0' }]);
-    await senderStore.addTag('Books', 'later.pdf', 'course');
-    assert.deepEqual(captured, [{ folder: 'Books', filename: 'original.pdf' }]);
-    assert.equal((await selectShareBooks(a, { kind: 'tag', tag: 'course' })).length, 2);
-
     const signal = new AbortController().signal;
     const capture = async () => ({ ...await fingerprintPdf(fs, path.join(books, 'original.pdf'), signal, shared), name: 'original.pdf' });
     const store = createBookShareStore(control);
@@ -69,10 +94,18 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
         return { scope: { pool: accountId === sender ? a : c, booksRoot: books }, release() {} };
       }, 'Books'),
     });
+    const router = createBookShareRouter({ accountId: sender, pool: a }, fs, store, shared);
+    const request = { kind: 'book', folder: 'Books', filename: 'original.pdf', recipient };
+    assert.deepEqual(await submitShare(router, { ...request, filename: 'missing.pdf' }),
+      { code: 404, data: { error: 'BOOK_UNAVAILABLE' } });
+    assert.deepEqual(await submitShare(router, request), { code: 201, data: { count: 1 } });
+    const { outgoing: sent } = await store.list(sender, a);
+    assert.equal(sent.length, 1);
+    assert.equal(await store.revoke(sender, sent[0].id, shared), true);
     const first = await capture();
     const second = await capture();
     const publish = file => publishStagedPdf(file.stage, shared, file.digest);
-    await Promise.all([store.send(sender, recipient, [first], publish), store.send(sender, recipient, [second], publish)]);
+    await Promise.all([store.send(sender, recipient, first, publish), store.send(sender, recipient, second, publish)]);
     assert.deepEqual(await readdir(shared), [first.digest + '.pdf']);
     assert.equal((await store.list(sender, a)).outgoing.length, 1);
 
@@ -83,7 +116,7 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     assert.equal(Object.hasOwn(entry, 'digest'), false);
     assert.equal(await store.find(other, entry.id), undefined);
     assert.deepEqual((await store.list(other, c)).incoming, []);
-    await store.send(other, recipient, [await capture()], publish);
+    await store.send(other, recipient, await capture(), publish);
     const { incoming: bothSenders } = await store.list(recipient, b);
     assert.deepEqual(bothSenders.map(book => book.fromEmail).sort(), ['owner@example.test', 'third@example.test']);
     const otherGrant = bothSenders.find(book => book.from === other);
@@ -130,7 +163,7 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     const origin = path.join(books, 'original.pdf');
     await writeFile(origin, input);
     const sourceId = await registerShareSource(a, 'Books', 'original.pdf');
-    await liveStore.send(sender, other, [{ ...await capture(), sourceId }], publish);
+    await liveStore.send(sender, other, { ...await capture(), sourceId }, publish);
     const { incoming: [live] } = await liveStore.list(other, c);
     assert.equal(live.name, 'original.pdf');
 
@@ -276,13 +309,13 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
       modified_at: (await stat(moved)).mtime.toISOString() }]);
     const replacement = await fingerprintPdf(sourceFs, moved, signal, shared);
     const replacementId = await registerShareSource(a, 'nested', 'renamed.pdf');
-    await liveStore.send(sender, other, [{ ...replacement, name: 'renamed.pdf', sourceId: replacementId }], publish);
+    await liveStore.send(sender, other, { ...replacement, name: 'renamed.pdf', sourceId: replacementId }, publish);
     const { incoming: [renamed] } = await liveStore.list(other, c);
     const [fresh] = await copies.list();
     assert.equal(fresh.name, 'renamed.pdf');
     const forwarded = await fingerprintPdf(disk, disk.getFilePath(fresh.folder, fresh.name), signal, shared);
     const forwardedSource = await registerShareSource(c, fresh.folder, fresh.name);
-    await liveStore.send(other, recipient, [{ ...forwarded, name: fresh.name, sourceId: forwardedSource }], publish);
+    await liveStore.send(other, recipient, { ...forwarded, name: fresh.name, sourceId: forwardedSource }, publish);
     const forwardedId = (await liveStore.incoming(recipient))[0].id;
     assert.ok(await liveStore.find(recipient, forwardedId));
     await mkdir(path.join(books, 'moved-folder'));
@@ -295,17 +328,17 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     assert.deepEqual(await thirdStore.listBooksByFolder(fresh.folder), []);
     assert.equal(await recipientStore.getProgress(local.folder, local.filename), 7);
     const movedSource = path.join(books, 'moved-folder', 'renamed.pdf');
-    const shareAgain = async () => liveStore.send(sender, other, [{
+    const shareAgain = async () => liveStore.send(sender, other, {
       ...await fingerprintPdf(sourceFs, movedSource, signal, shared), name: 'again.pdf', sourceId: replacementId,
-    }], publish);
+    }, publish);
     await shareAgain();
     const [receivedCopy] = await copies.list();
     const outgoing = () => liveStore.outgoing(sender, a, 'moved-folder', 'renamed.pdf');
     assert.deepEqual(await outgoing(), [{ id: other, email: 'third@example.test', grantId: receivedCopy.id }]);
     assert.deepEqual(await liveStore.outgoing(sender, a, 'nested', 'renamed.pdf'), []);
-    await liveStore.send(sender, recipient, [{
+    await liveStore.send(sender, recipient, {
       ...await fingerprintPdf(sourceFs, movedSource, signal, shared), name: 'again.pdf', sourceId: replacementId,
-    }], publish);
+    }, publish);
     const remaining = (await outgoing()).find(row => row.id === recipient);
     assert.ok(remaining);
     assert.equal((await outgoing()).length, 2);

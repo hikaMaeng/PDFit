@@ -22,7 +22,9 @@ import StarIcon from '@mui/icons-material/Star';
 import ScheduleIcon from '@mui/icons-material/Schedule';
 import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove';
 import DeleteIcon from '@mui/icons-material/Delete';
-import { tagsApi, BookRef } from '../api/tags';
+import TagHeaderActions from './TagHeaderActions.js';
+import { tagFoldersModel } from '../model/tagFoldersModel.js';
+import { tagsApi, BookRef, type TagSummary } from '../api/tags';
 import { LibraryRefreshEvent, refreshLibrary } from '../model/libraryRefresh.js';
 import { foldersApi, FolderInfo } from '../api/folders';
 import { favoritesApi } from '../api/favorites';
@@ -42,7 +44,7 @@ import { useTagMutationLocks } from '../components/useTagMutationLocks';
 import { folderLibraryModel } from '../model/folderLibraryModel';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { publishTagSummaryOptimistic } from '../model/tagSummaryEvents';
-import { subscribeTagChanges, subscribeTagDetailsChanges, tagNameFromPath } from '../model/tagDetailsEvents.js';
+import { subscribeTagChanges, subscribeTagDetailsChanges, tagNameFromPath, tagPath } from '../model/tagDetailsEvents.js';
 import { changeFreeDriveBook } from '../model/freeDriveModel.js';
 import TagNoticeSnackbar, { type TagNotice } from '../components/TagNoticeSnackbar';
 import BookMetadataDialog, { type BookMetadataTarget } from '../components/BookMetadataDialog';
@@ -81,7 +83,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
 } = {}) {
   const loadSelection = selection?.load;
   const { t, ui } = usePdfitI18n();
-  const { bookMetadataEnabled, bookResearchAccess, serverThumbnails } = usePdfitFrontConfig();
+  const { bookMetadataEnabled, bookResearchAccess, serverThumbnails, navigationGuard } = usePdfitFrontConfig();
   const { pathname } = useLocation();
   const navigate = useNavigate();
 
@@ -93,8 +95,10 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   const [books, setBooks] = useState<SelectionBook[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tagColor, setTagColor] = useState('#22c55e');
-  const [tagIcon, setTagIcon] = useState<TagIconName>();
+  const [summary, setSummary] = useState<TagSummary>();
+  const activeTag = tagName && summary?.name === tagName && !selection && !recent && !untagged && !favorites ? summary : undefined;
+  const tagColor = activeTag?.color ?? '#22c55e';
+  const tagIcon = activeTag?.icon;
   const [tagColors, setTagColors] = useState<Record<string, string>>({});
   const [tagIcons, setTagIcons] = useState<Record<string, TagIconName | undefined>>({});
   const booksRequest = useRef(0);
@@ -150,9 +154,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
         : await Promise.all([loadTaggedBooks(), tagsApi.listSummary()]);
       if (request !== booksRequest.current) return;
       if (!untagged) {
-        const summary = summaries.find((item) => item.name === tagName);
-        setTagColor(summary?.color ?? '#22c55e');
-        setTagIcon(summary?.icon);
+        setSummary(summaries.find(item => item.name === tagName));
         setTagColors(current => preserveLibrarySnapshot(current, Object.fromEntries(summaries.map((item) => [item.name, item.color]))));
         setTagIcons(current => preserveLibrarySnapshot(current, Object.fromEntries(summaries.map((item) => [item.name, item.icon]))));
       }
@@ -170,6 +172,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
     setRefreshing(true);
     try {
       if (recent) await refreshLibrary();
+      else if (tagName) await Promise.all([loadBooks(true), tagFoldersModel.load()]);
       else await loadBooks(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : ui("새로고침에 실패했습니다."));
@@ -191,11 +194,18 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   }, [loadBooks]);
 
   useEffect(() => subscribeTagDetailsChanges(({ previousName, name }) => {
-    if (previousName === name || previousName === tagName) return;
+    if (previousName === name) return;
+    if (previousName === tagName) {
+      if (tagNameFromPath(window.location.pathname) === previousName) {
+        const path = tagPath(name);
+        navigate(navigationGuard?.(path) ?? path, { replace: true });
+      }
+      return;
+    }
     void loadBooks(true);
     setTagDialog((current) => current && { ...current, currentTags: current.currentTags.map((tag) => tag === previousName ? name : tag) });
     setAllTags((current) => current.map((tag) => tag === previousName ? name : tag));
-  }), [loadBooks, tagName]);
+  }), [loadBooks, tagName, navigate, navigationGuard]);
 
 
   // 즐겨찾기 보기: 별을 꺼서 즐겨찾기가 아니게 된 책은 바로 목록에서 뺀다. 모델이 서버에서 한 번 받아오기 전에는
@@ -264,8 +274,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
         if (!active || current !== request) return;
         setTagColors(current => preserveLibrarySnapshot(current, Object.fromEntries(items.map((item) => [item.name, item.color]))));
         setTagIcons(current => preserveLibrarySnapshot(current, Object.fromEntries(items.map((item) => [item.name, item.icon]))));
-        const summary = items.find((item) => item.name === tagName);
-        if (summary) { setTagColor(summary.color); setTagIcon(summary.icon); }
+        setSummary(items.find(item => item.name === tagName));
       }).catch(() => undefined);
     };
     window.addEventListener('tags-changed', refreshColor);
@@ -534,7 +543,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
     <Box>
       {/* 헤더 */}
       <Box sx={{ px: 1, py: 0, mb: 0.5 }}>
-        <Box data-testid="tag-title-row" sx={{ display: 'flex', alignItems: 'center', gap: 1, '& > .MuiIconButton-root': { p: 0 } }}>
+        <Box data-testid="tag-title-row" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, '& > .MuiIconButton-root': { p: 0 } }}>
           {selection ? selection.title : recent
             ? <ScheduleIcon aria-hidden sx={{ fontSize: 28, color: 'text.secondary' }} />
             : favorites
@@ -544,12 +553,16 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
             : <TagColorPicker icon={tagIcon && tagIcon !== DEFAULT_TAG_ICON
               ? <TagGlyph icon={tagIcon} sx={{ fontSize: 25, color: tagColor }} />
               : <Typography component="span" sx={{ fontSize: 28, fontWeight: 700, color: tagColor }}>#</Typography>}
-              color={tagColor} size="medium" onChange={(color) => void tagsApi.updateColor(tagName, color).then(() => { setTagColor(color); window.dispatchEvent(new Event('tags-changed')); })} />}
+              color={tagColor} size="medium" onChange={(color) => void tagsApi.updateColor(tagName, color).then(() => { setSummary(current => current?.name === tagName ? { ...current, color } : current); window.dispatchEvent(new Event('tags-changed')); })} />}
           <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }}>
             {!selection && <Typography variant="h5" component={recent ? 'h1' : 'h5'} fontWeight={700} translate={favorites || untagged || recent ? undefined : 'no'} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} data-testid={favorites ? 'favorites-title' : untagged ? 'untagged-title' : undefined}>{recent ? t(RSC.LIBRARY_RECENT_TITLE_TEXT) : favorites ? t('favorites') : untagged ? t('untagged') : tagName}</Typography>}
             <Chip data-testid="tag-document-count" label={t('pdfCount', { count: books.length })} size="small" color="primary" variant="outlined" sx={{ borderRadius: '4px', fontWeight: 600 }} />
           </Box>
-          <Button data-testid="tag-refresh" size="small" variant="outlined" startIcon={<RefreshIcon />} disabled={refreshing} onClick={() => void refreshBooks()} sx={{ ml: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}>{t('refresh')}</Button>
+          <Box data-testid="tag-header-actions" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, marginInlineStart: 'auto' }}>
+            <Button data-testid="tag-refresh" size="small" variant="outlined" startIcon={<RefreshIcon />}
+              disabled={refreshing} onClick={() => void refreshBooks()}>{t('refresh')}</Button>
+            {activeTag && <TagHeaderActions key={activeTag.name} tag={activeTag} onError={setError} />}
+          </Box>
         </Box>
       </Box>
 

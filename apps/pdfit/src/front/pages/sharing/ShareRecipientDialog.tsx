@@ -57,7 +57,7 @@ export default function ShareRecipientDialog({ source, grants = [], onClose }: P
     <DialogContent dividers aria-busy={sending || (!managing && !accounts && !failed)}>
       {failed && <DismissibleAlert severity="error">{t(SHARING.FAILED)}</DismissibleAlert>}
       {managing && <>
-        {source.kind === 'book' && <Typography translate="no" sx={{ overflowWrap: 'anywhere' }}>{source.filename}</Typography>}
+        <Typography translate="no" sx={{ overflowWrap: 'anywhere' }}>{source.filename}</Typography>
         <List dense disablePadding>
           {grants.map(grant => <ListItem key={grant.grantId} disableGutters>
             <ListItemText primary={grant.email} primaryTypographyProps={{ dir: 'ltr', sx: { overflowWrap: 'anywhere' } }} />

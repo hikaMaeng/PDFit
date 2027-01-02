@@ -65,6 +65,8 @@ test('calendar uses the reading history identity for Drive and counts an explici
 
 test('catalog action ids are unique and contract validation accepts only declared inputs', () => {
   assert.equal(new Set(actionCatalog.map(action => action.id)).size, actionCatalog.length);
+  assert.equal(actionFor('sharing.send_tag'), undefined);
+  assert.equal(actionFor('sharing.send_book').kind, 'change');
   assert.equal(validateActionArgs(actionFor('library.rename_book'), { folder: 'Science', filename: 'old.pdf', newName: 'new.pdf' }), true);
   assert.equal(isActionAvailable(actionFor('library.upload_pdf'), context), false);
   assert.equal(isActionAvailable(actionFor('library.upload_pdf'), { surface: 'library' }), true);

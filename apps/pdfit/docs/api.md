@@ -56,6 +56,7 @@ expiry on every request.
 ## Server routes
 
 * `/health` — runtime health
+* `POST /api/book-sharing` accepts `{ kind: "book", folder, filename, recipient }` for one PDF. It returns `201` with `{ count: 1 }`. A tag request returns `400 INVALID_SHARE` before the server looks up the recipient or reads a file.
 * `GET /api/book-sharing/outgoing?folder=…&filename=…` lists the signed-in sender’s grants for one book. Each entry in `grants` has a recipient `id`, `email` and `grantId`. The lookup follows the source when the sender moves or renames the book.
 * `DELETE /api/book-sharing/grants/:id` lets the sender revoke one grant. The recipient can end the same grant with `DELETE /api/book-sharing/incoming/:id`. Both use the grant ID and return 204 on success or 404 if the account has no matching grant. Other direct recipients keep access.
 * `/api/folders`, `/api/tags`, `/api/progress`, `/api/viewer-state`, `/api/events` — shared library APIs
