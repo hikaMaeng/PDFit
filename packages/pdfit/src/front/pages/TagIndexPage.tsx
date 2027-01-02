@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { Alert, Box, Chip, CircularProgress, Typography } from '@mui/material';
 import TagGlyph from '../components/TagGlyph.js';
 import LabelOutlinedIcon from '@mui/icons-material/LabelOutlined';
@@ -9,6 +9,9 @@ import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { openViewer, viewerUrl } from '../viewer/openViewer';
 import { freeDriveViewerHref, type FreeDriveBookReference } from '../../common/protocol/free-drive/index.js';
 import { accountScopedResourceUrl } from '../model/browserAccount.js';
+import { selectTagIndex, tagIndexFolderId } from '../model/tagIndex.js';
+import { tagFoldersModel } from '../model/tagFoldersModel.js';
+import { RSC } from './resource.js';
 import { sameSnapshot } from '../model/sameSnapshot.js';
 
 /** 카드 안에서 보여 줄 책 제목은 파일명에서 `.pdf`를 뺀 값이다(검색 기능의 "제목"과 같은 규칙). */
@@ -40,6 +43,12 @@ const sameLayout = (left: MasonryLayout, right: MasonryLayout) => left.height ==
  */
 export default function TagIndexPage() {
   const { t, ui } = usePdfitI18n();
+  const folderId = tagIndexFolderId(useLocation().search);
+  const folderVersion = () => folderId === null ? 0 : tagFoldersModel.getVersion();
+  useSyncExternalStore(tagFoldersModel.subscribe, folderVersion, folderVersion);
+  const folders = tagFoldersModel.list();
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { page.current?.closest('main')?.scrollTo(0, 0); }, [folderId]);
   const [entries, setEntries] = useState<TagIndexEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -81,8 +90,11 @@ export default function TagIndexPage() {
   }, [ui]);
 
   const projected = useRef(new WeakMap<TagIndexEntry, IndexCard>());
-  const cards = useMemo(() => (entries ?? [])
-    .filter((entry) => entry.books.length > 0)
+  const { folder, visible, linkTotal } = useMemo(() => selectTagIndex(entries ?? [], folders, folderId),
+    [entries, folders, folderId]);
+  const pending = folderId !== null && tagFoldersModel.isPending();
+  const unavailable = folderId !== null && !pending && !folder;
+  const cards = useMemo(() => visible
     .map((entry) => {
       const previous = projected.current.get(entry);
       if (previous) return previous;
@@ -94,8 +106,7 @@ export default function TagIndexPage() {
       projected.current.set(entry, card);
       return card;
     })
-    .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)), [entries]);
-  const linkTotal = useMemo(() => cards.reduce((total, card) => total + card.books.length, 0), [cards]);
+    .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)), [visible]);
 
   // ── 핀터레스트 배치: 단 너비는 컨테이너 너비로, 위치는 잰 카드 높이로 정한다 ──
   const gridRef = useRef<HTMLUListElement | null>(null);
@@ -175,11 +186,13 @@ export default function TagIndexPage() {
   const layoutReady = columnWidth > 0 && layout.positions.length === cards.length;
 
   return (
-    <Box data-testid="tag-index-page" sx={{ py: 0.5 }}>
+    <Box ref={page} data-testid="tag-index-page" sx={{ py: 0.5 }}>
       <Box sx={{ px: 1, mb: 1.5, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
         <ViewQuiltOutlinedIcon aria-hidden sx={{ fontSize: 30, color: 'primary.main' }} />
-        <Typography component="h1" variant="h5" fontWeight={700}>{t('tagIndex')}</Typography>
-        {entries && cards.length > 0 && (
+        <Typography component="h1" variant="h5" fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>
+          {folder && <bdi translate="no">{folder.name} · </bdi>}{t('tagIndex')}
+        </Typography>
+        {entries && (folder || cards.length > 0) && (
           <Chip
             data-testid="tag-index-summary"
             label={t('tagIndexSummary', { tags: cards.length, links: linkTotal })}
@@ -193,12 +206,14 @@ export default function TagIndexPage() {
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{error}</Alert>}
 
-      {!entries && !error ? (
+      {unavailable ? (
+        <Alert severity="warning">{t(RSC.TAG_INDEX_FOLDER_UNAVAILABLE)}</Alert>
+      ) : (!entries || pending) && !error ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 8 }}><CircularProgress /></Box>
       ) : entries && cards.length === 0 ? (
         <Box data-testid="tag-index-empty" sx={{ py: 8, textAlign: 'center' }}>
           <LabelOutlinedIcon aria-hidden sx={{ fontSize: 44, color: 'text.disabled', mb: 1 }} />
-          <Typography color="text.secondary">{t('tagIndexEmpty')}</Typography>
+          <Typography color="text.secondary">{t(folder?.tags.length === 0 ? 'noTags' : 'tagIndexEmpty')}</Typography>
         </Box>
       ) : (
         <Box sx={{ px: 1 }}>
@@ -206,7 +221,7 @@ export default function TagIndexPage() {
           component="ul"
           ref={gridRef}
           data-testid="tag-index-grid"
-          aria-label={t('tagIndex')}
+          aria-label={folder?.name ?? t('tagIndex')}
           // 첫 배치가 끝나기 전에는 카드가 겹쳐 보이지 않도록 숨긴다(보이지 않아도 높이는 잴 수 있다).
           sx={{ listStyle: 'none', m: 0, p: 0, position: 'relative', height: layout.height, visibility: layoutReady ? 'visible' : 'hidden' }}
         >

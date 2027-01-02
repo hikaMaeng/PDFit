@@ -78,8 +78,10 @@ its tags). A runtime whose metadata store has no favorites (`501`) shows neither
 ## Tag folders
 
 The folder-plus icon in the sidebar **태그** header (left of the index icon) asks for a name and creates a tag folder.
-Folders sit directly below **미분류** and above ungrouped tags. Click a folder to expand or collapse it. Click a tag to
-open its book list. Use the pencil to edit the folder name and icon color. Its tags and this browser’s expanded or
+Folders sit directly below **미분류** and above ungrouped tags. Select the folder name or icon to open its index.
+The cards show only tags in that folder with at least one book. The summary counts each book once per tag.
+The arrow beside the folder expands or collapses its tag list. The index icon beside **태그** shows all tags.
+Click a tag to open its book list. Use the pencil to edit the folder name and icon color. Its tags and this browser’s expanded or
 collapsed state are preserved. Use the up or down arrow to swap it with the next folder in that direction. Folders
 start in name order. After the first move, the library saves the order and lists new folders after the ordered ones.
 

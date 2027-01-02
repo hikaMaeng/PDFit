@@ -70,7 +70,7 @@ import { FAVORITES_PATH } from '../model/favorites.js';
 import { RECENT_BOOKS_CHANGED_EVENT, RECENT_BOOKS_PATH } from '../model/recentBooks.js';
 import { favoritesModel } from '../model/favoritesModel.js';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
-import { TAG_INDEX_PATH } from '../model/tagIndex.js';
+import { TAG_INDEX_PATH, tagFolderIndexPath, tagIndexFolderId } from '../model/tagIndex.js';
 import { TAG_SUMMARY_OPTIMISTIC_EVENT, type TagSummaryOptimisticDetail } from '../model/tagSummaryEvents.js';
 import { subscribeTagDetailsChanges, tagNameFromPath, tagPath } from '../model/tagDetailsEvents.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -241,6 +241,8 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const activeTag = tagNameFromPath(location.pathname);
+  const indexFolderId = location.pathname === TAG_INDEX_PATH ? tagIndexFolderId(location.search) : null;
+  const fullIndexActive = location.pathname === TAG_INDEX_PATH && indexFolderId === null;
   const { appName, appVersion, extraSidebarItems, extraSidebarFooter, beforeFolders, extraFolderSections, navigationGuard, contentSearch, recentBooks, ShareDialog } = usePdfitFrontConfig();
   // Sidebar destinations are absolute. Keep row handlers stable across unrelated route changes.
   const route = useRef(navigate);
@@ -978,6 +980,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       '@media (hover: none)': { width: 30, height: 32 },
     } as const;
     const members = tagFolderMembers.get(folder.id) ?? [];
+    const selected = indexFolderId === folder.id;
     return (
       <TagFolderDisclosure key={folder.id} control={collapsedTagFolders} folder={folder}>{open => (
       <TagFolderDropTarget target={tagFolderDrop} name={folder.name} accent={sidebarAccent}
@@ -1000,17 +1003,28 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           disablePadding
           sx={{ px: 1, columnGap: 0.25 }}
         >
-          <ListItemButton
-            disableGutters
+          <IconButton
+            size="small"
             data-testid="lnb-tag-folder-toggle"
             aria-expanded={open}
             aria-label={folder.name}
-            title={folder.name}
             onClick={() => toggleTagFolder(folder.id)}
+            sx={{ p: 0.5, color: sidebarTextSecondary, '&:hover': { bgcolor: sidebarHover } }}
+          >
+            {open ? <ExpandMoreIcon sx={{ fontSize: 16 }} /> : <ChevronRightIcon sx={{ fontSize: 16 }} />}
+          </IconButton>
+          <ListItemButton
+            disableGutters
+            data-testid="lnb-tag-folder-index"
+            selected={selected}
+            aria-current={selected ? 'page' : undefined}
+            aria-label={folder.name + ' · ' + t('tagIndexOpen')}
+            title={folder.name}
+            onClick={() => { go(tagFolderIndexPath(folder.id)); onMobileClose(); }}
             sx={{
               minWidth: 0,
               borderRadius: 1,
-              paddingInlineStart: 0.75,
+              px: 0.5,
               py: 0.4,
               color: sidebarTextPrimary,
               '&:hover': { backgroundColor: sidebarHover },
@@ -1019,9 +1033,6 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
             <ListItemText
               primary={
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                  {open
-                    ? <ExpandMoreIcon aria-hidden sx={{ fontSize: 16, flexShrink: 0, color: sidebarTextSecondary }} />
-                    : <ChevronRightIcon aria-hidden sx={{ fontSize: 16, flexShrink: 0, color: sidebarTextSecondary }} />}
                   <FolderOutlinedIcon aria-hidden data-testid="lnb-tag-folder-icon"
                     sx={{ fontSize: 15, flexShrink: 0, color: folder.color ?? sidebarAccent }} />
                   <Typography noWrap variant="body2" translate="no" sx={{ fontSize: '0.8rem', flex: 1 }}>
@@ -1086,7 +1097,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const rootTagRows = useMemo(() => rootTags.map((tag) => renderTagRow(tag)),
     [rootTags, activeTag, tagFoldersAvailable, ShareDialog, language, t, theme, colorMode, go, onMobileClose, dialogs, tagDrop, tagFolderDrop]);
   const tagFolderRows = useMemo(() => tagFolders.map(renderTagFolder),
-    [tagVersion, tagFolders, tagFolderMembers, activeTag, ShareDialog, language, t, theme, colorMode, go, onMobileClose, dialogs,
+    [tagVersion, tagFolders, tagFolderMembers, indexFolderId, activeTag, ShareDialog, language, t, theme, colorMode, go, onMobileClose, dialogs,
       tagDrop, tagFolderDrop, collapsedTagFolders]);
   const selectedFolder = location.pathname.startsWith('/folder/') ? location.pathname : null;
   const folderRows = useMemo(() => orderedFolders.map((folder) => {
@@ -1342,13 +1353,13 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                   data-testid="lnb-tag-index"
                   size="small"
                   aria-label={t('tagIndexOpen')}
-                  aria-current={isActive(TAG_INDEX_PATH) ? 'page' : undefined}
+                  aria-current={fullIndexActive ? 'page' : undefined}
                   onClick={(event) => { event.stopPropagation(); go(TAG_INDEX_PATH); onMobileClose(); }}
                   sx={{
                     ml: tagFoldersAvailable ? 0 : 'auto',
                     mr: 0.5,
                     p: 0.25,
-                    color: isActive(TAG_INDEX_PATH) ? selectedAccent : sidebarTextSecondary,
+                    color: fullIndexActive ? selectedAccent : sidebarTextSecondary,
                     '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover },
                   }}
                 >

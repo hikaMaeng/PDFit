@@ -21,6 +21,7 @@ const EMPTY: TagFolder[] = [];
 let folders: TagFolder[] = [];
 let available = true;
 let loaded = false;
+let initialLoadFailed = false;
 let moving = false;
 let version = 0;
 let loadSerial = 0;
@@ -45,6 +46,7 @@ export const tagFoldersModel = {
   getVersion(): number { return version; },
   isAvailable(): boolean { return available; },
   isLoaded(): boolean { return loaded; },
+  isPending(): boolean { return available && !loaded && !initialLoadFailed; },
   isMoving(): boolean { return moving; },
   /** 서버에서 받은 표시 순서. */
   list(): TagFolder[] { return available ? folders : EMPTY; },
@@ -67,11 +69,15 @@ export const tagFoldersModel = {
       })) return;
       available = true;
       loaded = true;
+      initialLoadFailed = false;
       replace(rows);
     } catch (error) {
       if (serial !== loadSerial) return;
       if ((error as { status?: number }).status === 501) {
         if (available) { available = false; loaded = false; replace([]); }
+      } else if (!loaded && !initialLoadFailed) {
+        initialLoadFailed = true;
+        publish();
       }
       // 그 밖의 실패(서버 재시작 등)는 마지막으로 알던 상태를 유지한다.
     }

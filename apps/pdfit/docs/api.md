@@ -6,6 +6,7 @@
 * `/settings?tab=api` — personal tokens and curl examples for the library API
 * `/viewer` — dedicated PDF viewer UI
 * `/tag-index` — tag "Index" page: one masonry card per tag listing its book titles
+* `/tag-index?folder=<id>` shows only the selected [tag folder](../../../packages/pdfit/docs/usage.md#tag-folders).
 * `/recent-books` — the sidebar's "Recently added" collection
 
 ## Library API for scripts
